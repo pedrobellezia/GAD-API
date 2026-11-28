@@ -1,7 +1,10 @@
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
+from sqlalchemy import inspect
 
+from app.models import Media
+from app.schemas.user import UserSummary
 from app.utils.types import NonEmptyStr
 
 
@@ -13,9 +16,16 @@ class MediaUpdate(BaseModel):
     alias: NonEmptyStr
 
 
+def _loaded(obj, attribute: str) -> bool:
+    return attribute not in inspect(obj).unloaded
+
+
 class MediaRead(BaseModel):
     id: UUID
     designer_id: UUID | None = None
+    # Resumo público do designer (sem e-mail). Só é preenchido quando a consulta
+    # carrega Media.designer.user; usuário desativado (oculto pela RLS) vira None.
+    designer: UserSummary | None = None
     agency_id: UUID | None = None
     alias: str
     filename: str
@@ -27,3 +37,25 @@ class MediaRead(BaseModel):
     thumbnail_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_media(cls, data):
+        if not isinstance(data, Media):
+            return data
+        designer = None
+        # Nunca dispara lazy load (proibido na sessão async): só usa o que já veio
+        if _loaded(data, "designer") and data.designer is not None:
+            if _loaded(data.designer, "user"):
+                designer = data.designer.user
+        return {
+            "id": data.id,
+            "designer_id": data.designer_id,
+            "designer": designer,
+            "agency_id": data.agency_id,
+            "alias": data.alias,
+            "filename": data.filename,
+            "media_type": getattr(data.media_type, "value", data.media_type),
+            "mime_type": data.mime_type,
+            "size_bytes": data.size_bytes,
+        }

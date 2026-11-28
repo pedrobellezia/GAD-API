@@ -192,6 +192,21 @@ async def upload_medias(
             await file.close()
 
 
+def _with_designer():
+    """Carrega o designer e o usuário dele, para o resumo público em MediaRead."""
+    return selectinload(Media.designer).selectinload(Designer.user)
+
+
+async def _reload_with_designer(db: AsyncSession, media: Media) -> Media:
+    # populate_existing: atualiza a relação depois de trocar designer_id
+    return await db.scalar(
+        select(Media)
+        .options(_with_designer())
+        .where(Media.id == media.id)
+        .execution_options(populate_existing=True)
+    )
+
+
 async def update_media_designer(
     db: AsyncSession,
     user: User,
@@ -266,7 +281,7 @@ async def update_media_designer(
                 ),
             )
     await db.commit()
-    return media
+    return await _reload_with_designer(db, media)
 
 
 async def get_media_library(
@@ -287,6 +302,7 @@ async def get_media_library(
 
     result = await db.scalars(
         select(Media)
+        .options(_with_designer())
         .where(Media.agency_id == agency_id)
         .order_by(Media.created_at.desc())
     )
@@ -386,7 +402,7 @@ async def update_media(
             ),
         )
     await db.commit()
-    return media
+    return await _reload_with_designer(db, media)
 
 
 async def delete_media(
