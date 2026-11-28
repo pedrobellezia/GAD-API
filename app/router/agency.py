@@ -108,12 +108,13 @@ async def route_get_clients(
         get_current_user(
             UserType.agency,
             UserType.writer,
+            UserType.designer,
         )
     ),
     db: AsyncSession = Depends(get_db),
 ):
-    # Carteira de clientes é informação da agência: só ela e os redatores (que
-    # escolhem o destinatário do post) listam. Cliente não vê outros clientes.
+    # Cliente não vê outros clientes da agência (podem ser concorrentes entre si).
+    # Agência, redatores e designers veem os clientes com quem trabalham.
     if user.type == UserType.agency:
         return await get_my_clients(db=db, agency_id=user.id)
     member = await resolve_profile(user)
