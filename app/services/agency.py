@@ -71,6 +71,7 @@ async def get_my_clients(db: AsyncSession, agency_id) -> list[Client]:
         .options(
             selectinload(Client.user),
             selectinload(Client.agency).selectinload(Agency.user),
+            selectinload(Client.instagram_account),
         )
         .where(Client.agency_id == agency_id)
     )

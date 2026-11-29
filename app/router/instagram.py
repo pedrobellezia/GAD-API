@@ -1,0 +1,92 @@
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.dependencies import get_current_user
+from app.models import User, UserType
+from app.schemas import DetailsResponse
+from app.schemas.instagram import (
+    InstagramAccountRead,
+    InstagramAuthorizeUrl,
+    InstagramConnectPayload,
+)
+from app.services import instagram as instagram_service
+
+router = APIRouter()
+
+
+@router.get(
+    path="/authorize-url",
+    response_model=InstagramAuthorizeUrl,
+    summary="URL de autorização do Instagram para o cliente conectar a conta",
+)
+async def route_authorize_url(
+    user: User = Depends(get_current_user(UserType.client)),
+):
+    return {"url": instagram_service.build_authorize_url(user)}
+
+
+@router.post(
+    path="/connect",
+    response_model=InstagramAccountRead,
+    status_code=status.HTTP_200_OK,
+    summary="Concluir a conexão com o código devolvido pelo Instagram",
+)
+async def route_connect(
+    payload: InstagramConnectPayload,
+    user: User = Depends(get_current_user(UserType.client)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_service.connect(db, user, payload.code, payload.state)
+
+
+@router.get(
+    path="/me",
+    response_model=InstagramAccountRead | None,
+    summary="Conta do Instagram conectada pelo cliente (atualiza se estiver velha)",
+)
+async def route_get_mine(
+    user: User = Depends(get_current_user(UserType.client)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_service.get_mine(db, user)
+
+
+@router.post(
+    path="/me/refresh",
+    response_model=InstagramAccountRead,
+    summary="Buscar de novo os dados do perfil no Instagram",
+)
+async def route_refresh_mine(
+    user: User = Depends(get_current_user(UserType.client)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_service.get_mine(db, user, force=True)
+
+
+@router.delete(
+    path="/me",
+    response_model=DetailsResponse,
+    summary="Desconectar a conta do Instagram",
+)
+async def route_disconnect(
+    user: User = Depends(get_current_user(UserType.client)),
+    db: AsyncSession = Depends(get_db),
+):
+    await instagram_service.disconnect(db, user)
+    return {"details": "Instagram desconectado"}
+
+
+@router.get(
+    path="/clients/{client_id}",
+    response_model=InstagramAccountRead | None,
+    summary="Instagram de um cliente da agência (somente leitura)",
+)
+async def route_get_for_client(
+    client_id: UUID,
+    user: User = Depends(get_current_user(UserType.agency, UserType.writer)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_service.get_for_client(db, user, client_id)

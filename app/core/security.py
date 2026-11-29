@@ -57,3 +57,50 @@ def decode_token(token: str) -> JwtPayload:
 
     except (jwt.InvalidTokenError, ValidationError) as err:
         raise HTTPException(401, "Token JWT inválido") from err
+
+
+# --- Instagram: cifra do token de acesso e state do OAuth ---
+
+
+def _instagram_fernet():
+    from cryptography.fernet import Fernet
+
+    from app.core.config import INSTAGRAM_TOKEN_KEY
+
+    if not INSTAGRAM_TOKEN_KEY:
+        raise RuntimeError("INSTAGRAM_TOKEN_KEY não configurada")
+    return Fernet(INSTAGRAM_TOKEN_KEY.encode())
+
+
+def encrypt_secret(value: str) -> str:
+    return _instagram_fernet().encrypt(value.encode()).decode()
+
+
+def decrypt_secret(value: str) -> str:
+    return _instagram_fernet().decrypt(value.encode()).decode()
+
+
+INSTAGRAM_STATE_PURPOSE = "ig_connect"
+
+
+def create_instagram_state(user_id: UUID) -> str:
+    """State do OAuth: amarra a volta do Instagram ao usuário que iniciou a conexão."""
+    from app.core.config import INSTAGRAM_STATE_TTL_MINUTES
+
+    payload = {
+        "sub": str(user_id),
+        "purpose": INSTAGRAM_STATE_PURPOSE,
+        "nonce": secrets.token_urlsafe(8),
+        "exp": datetime.now(UTC) + timedelta(minutes=INSTAGRAM_STATE_TTL_MINUTES),
+    }
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+def verify_instagram_state(state: str, user_id: UUID) -> bool:
+    try:
+        payload = jwt.decode(state, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+    except jwt.InvalidTokenError:
+        return False
+    return payload.get("purpose") == INSTAGRAM_STATE_PURPOSE and payload.get(
+        "sub"
+    ) == str(user_id)

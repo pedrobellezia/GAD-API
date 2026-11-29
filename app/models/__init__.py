@@ -3,6 +3,7 @@ from .audit_log import AuditLog
 from .client import Client
 from .comment import Comment
 from .designer import Designer
+from .instagram_account import InstagramAccount
 from .invite_token import InviteToken
 from .login_attempt import LoginAttempt
 from .media import Media, MediaType
@@ -27,4 +28,5 @@ __all__ = [
     "InviteToken",
     "LoginAttempt",
     "Designer",
+    "InstagramAccount",
 ]

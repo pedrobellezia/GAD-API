@@ -1,7 +1,8 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import inspect as sa_inspect
 
 from app.models import Agency, User
 from app.schemas.user import UserCreate, UserRead, UserSummary
@@ -37,8 +38,25 @@ class AgencyMemberRead(BaseModel):
 
     id: UUID
     user: UserSummary
+    # Só para clientes: @ do Instagram conectado, para exibir nas listas
+    instagram_username: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _instagram(cls, data):
+        # Lê a conta só se já estiver carregada (selectinload), para não disparar lazy load
+        if hasattr(data, "user") and not isinstance(data, dict):
+            account = None
+            if "instagram_account" not in sa_inspect(data).unloaded:
+                account = getattr(data, "instagram_account", None)
+            return {
+                "id": data.id,
+                "user": data.user,
+                "instagram_username": account.username if account else None,
+            }
+        return data
 
 
 class AgencyFilter(BaseModel):
