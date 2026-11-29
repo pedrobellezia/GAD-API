@@ -38,5 +38,25 @@ ALLOWED_FILE_TYPES = {
     "video/mp4": ".mp4",
 }
 
+# Integração com o Instagram (login do Instagram). Opcionais: sem elas as rotas
+# /instagram respondem que a integração não está configurada.
+INSTAGRAM_APP_ID = get_env("INSTAGRAM_APP_ID")
+INSTAGRAM_APP_SECRET = get_env("INSTAGRAM_APP_SECRET")
+INSTAGRAM_REDIRECT_URI = get_env("INSTAGRAM_REDIRECT_URI")
+# Chave Fernet usada para cifrar os tokens de acesso no banco
+INSTAGRAM_TOKEN_KEY = get_env("INSTAGRAM_TOKEN_KEY")
+INSTAGRAM_GRAPH_VERSION = "v27.0"
+INSTAGRAM_SCOPES = (
+    "instagram_business_basic",
+    "instagram_business_content_publish",
+    "instagram_business_manage_insights",
+)
+INSTAGRAM_PROFILE_TTL_MINUTES = 60
+INSTAGRAM_STATE_TTL_MINUTES = 10
+# Renova o token quando faltar menos que isso para vencer (ele dura ~60 dias)
+INSTAGRAM_TOKEN_REFRESH_BEFORE_DAYS = 30
+INSTAGRAM_TOKEN_MIN_AGE_HOURS = 24
+INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS = 12
+
 if not LOCAL_STORAGE_PATH.exists():
     LOCAL_STORAGE_PATH.mkdir(parents=True)

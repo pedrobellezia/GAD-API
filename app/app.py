@@ -1,9 +1,15 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import IntegrityError
 
 from app.core import get_env
+from app.core.config import INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS
+from app.core.database import AsyncSessionLocal
 from app.exceptions import (
     CustomAppError,
     custom_error_handler,
@@ -15,6 +21,7 @@ from app.router import (
     agency_router,
     audit_log_router,
     auth_router,
+    instagram_router,
     invite_token_router,
     me_router,
     media_router,
@@ -22,11 +29,38 @@ from app.router import (
     user_router,
 )
 
-app = FastAPI(title="Gad API")
+logger = logging.getLogger(__name__)
+
+
+async def _instagram_token_refresh_loop() -> None:
+    from app.services.instagram import refresh_expiring_tokens
+
+    while True:
+        try:
+            async with AsyncSessionLocal() as db:
+                count = await refresh_expiring_tokens(db)
+            if count:
+                logger.info("Tokens do Instagram renovados: %s", count)
+        except Exception:
+            logger.exception("Falha na renovação dos tokens do Instagram")
+        await asyncio.sleep(INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS * 3600)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = asyncio.create_task(_instagram_token_refresh_loop())
+    yield
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
+
+
+app = FastAPI(title="Gad API", lifespan=lifespan)
 
 app.include_router(agency_router, prefix="/agency", tags=["agency"])
 app.include_router(audit_log_router, prefix="/audit-logs", tags=["audit"])
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
+app.include_router(instagram_router, prefix="/instagram", tags=["instagram"])
 app.include_router(me_router, prefix="/me", tags=["me"])
 app.include_router(media_router, prefix="/media", tags=["media"])
 app.include_router(post_router, prefix="/posts", tags=["posts"])

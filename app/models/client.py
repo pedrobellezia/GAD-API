@@ -21,3 +21,6 @@ class Client(Base):
     user: Mapped[User] = relationship(back_populates="client")
     agency: Mapped[Agency] = relationship(back_populates="clients")
     posts: Mapped[list[Post]] = relationship(back_populates="client")
+    instagram_account: Mapped[InstagramAccount | None] = relationship(
+        back_populates="client", uselist=False, passive_deletes=True
+    )
