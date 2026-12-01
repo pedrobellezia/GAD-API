@@ -27,39 +27,66 @@ from app.schemas import (
     PostWriterUpdate,
 )
 from app.services.audit_log import record_audit
+from app.utils.instagram_rules import MediaUse, media_use_error
 
 # Limite do Instagram para carrossel
 FEED_MAX_MEDIAS = 20
 
 
 def validate_post_format(
-    post_format: PostFormat, media_types: list[MediaType], *, complete: bool
+    post_format: PostFormat,
+    medias: list[Media],
+    *,
+    complete: bool,
+    cover: Media | None = None,
 ) -> None:
-    """Confere se as mídias combinam com o formato.
+    """Confere se as mídias (em ordem de posição) combinam com o formato.
 
-    `complete` é usado fora do rascunho: aí o post precisa estar pronto para publicar.
+    `complete` é usado fora do rascunho: aí o post precisa estar pronto para publicar,
+    e cada mídia é conferida contra as regras do Instagram para o seu uso.
     """
+    media_types = [media.media_type for media in medias]
     if post_format == PostFormat.reels:
         if len(media_types) > 1 or any(t != MediaType.video for t in media_types):
             raise CustomAppError(
                 message="O Reels aceita apenas um vídeo",
                 error_type=CustomErrorType.bad_request,
             )
-        return
+    else:
+        if len(media_types) > FEED_MAX_MEDIAS:
+            raise CustomAppError(
+                message=f"Um post aceita no máximo {FEED_MAX_MEDIAS} mídias",
+                error_type=CustomErrorType.bad_request,
+            )
+        if complete and media_types == [MediaType.video]:
+            raise CustomAppError(
+                message=(
+                    "Um vídeo sozinho é publicado como Reels. "
+                    "Mude o formato do post para Reels."
+                ),
+                error_type=CustomErrorType.bad_request,
+            )
+    if complete:
+        _validate_media_uses(post_format, medias, cover)
 
-    if len(media_types) > FEED_MAX_MEDIAS:
-        raise CustomAppError(
-            message=f"Um post aceita no máximo {FEED_MAX_MEDIAS} mídias",
-            error_type=CustomErrorType.bad_request,
-        )
-    if complete and media_types == [MediaType.video]:
-        raise CustomAppError(
-            message=(
-                "Um vídeo sozinho é publicado como Reels. "
-                "Mude o formato do post para Reels."
-            ),
-            error_type=CustomErrorType.bad_request,
-        )
+
+def _validate_media_uses(
+    post_format: PostFormat, medias: list[Media], cover: Media | None
+) -> None:
+    if post_format == PostFormat.reels:
+        checks = [(media, MediaUse.reels) for media in medias]
+        if cover is not None:
+            checks.append((cover, MediaUse.cover))
+    elif len(medias) == 1:
+        checks = [(medias[0], MediaUse.feed)]
+    else:
+        checks = [(media, MediaUse.carousel) for media in medias]
+    for media, use in checks:
+        message = media_use_error(media.alias, media, use)
+        if message:
+            raise CustomAppError(
+                message=message, error_type=CustomErrorType.bad_request
+            )
 
 
 async def _validate_post_medias(
@@ -126,8 +153,8 @@ async def _validate_cover(
     return media
 
 
-def _media_types(validated: list[tuple[Media, int]]) -> list[MediaType]:
-    return [media.media_type for media, _ in sorted(validated, key=lambda v: v[1])]
+def _sorted_medias(validated: list[tuple[Media, int]]) -> list[Media]:
+    return [media for media, _ in sorted(validated, key=lambda v: v[1])]
 
 
 async def get_posts(
@@ -255,7 +282,7 @@ async def create_post(
         else []
     )
     validate_post_format(
-        post_data.format, _media_types(validated_medias), complete=False
+        post_data.format, _sorted_medias(validated_medias), complete=False
     )
     if post_data.cover_media_id is not None:
         await _validate_cover(db, agency_id, post_data.format, post_data.cover_media_id)
@@ -380,7 +407,7 @@ async def update_post(
             error_type=CustomErrorType.bad_request,
         )
 
-    final_media_types = [pm.media.media_type for pm in post.medias]
+    final_medias = [pm.media for pm in post.medias]
     medias_changed = False
     if post_data.medias is not None:
         old_medias_list = list(post.medias)
@@ -399,7 +426,7 @@ async def update_post(
             media.id: position for media, position in validated_medias
         }
         medias_changed = old_positions != new_positions
-        final_media_types = _media_types(validated_medias)
+        final_medias = _sorted_medias(validated_medias)
 
         if medias_changed:
             # Remover mídias antigas do post e efetivar DELETE antes de inserir as novas
@@ -538,8 +565,14 @@ async def update_post(
     elif previous_status == PostStatus.approved and audit_events:
         post.status = PostStatus.review
 
+    complete = post.status != PostStatus.draft
+    final_cover = (
+        await db.get(Media, post.cover_media_id)
+        if complete and post.cover_media_id
+        else None
+    )
     validate_post_format(
-        post.format, final_media_types, complete=post.status != PostStatus.draft
+        post.format, final_medias, complete=complete, cover=final_cover
     )
 
     for action_name, event_message in audit_events:
@@ -614,7 +647,10 @@ async def transition_post_status(
 
     if next_status != PostStatus.draft:
         validate_post_format(
-            post.format, [pm.media.media_type for pm in post.medias], complete=True
+            post.format,
+            [pm.media for pm in post.medias],
+            complete=True,
+            cover=post.cover_media,
         )
 
     if next_status != PostStatus.draft and post.client_id is None:
