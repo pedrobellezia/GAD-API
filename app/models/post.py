@@ -100,6 +100,11 @@ class Post(Base):
         nullable=False,
     )
 
+    # Capa opcional do Reels: uma imagem da biblioteca da agência
+    cover_media_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("medias.id", ondelete="SET NULL"), nullable=True
+    )
+
     # Registro da publicação: gravado ao publicar e nunca mais alterado. Preserva quem
     # era o cliente e o redator mesmo depois de desvínculo ou exclusão das contas.
     published_at: Mapped[datetime | None] = mapped_column(
@@ -115,6 +120,7 @@ class Post(Base):
     agency: Mapped[Agency] = relationship(back_populates="posts")
     client: Mapped[Client] = relationship(back_populates="posts")
     writer: Mapped[Writer] = relationship(back_populates="posts")
+    cover_media: Mapped[Media | None] = relationship("Media")
 
     medias: Mapped[list[PostMedia]] = relationship(
         "PostMedia",

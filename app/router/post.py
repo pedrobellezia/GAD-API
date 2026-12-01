@@ -39,7 +39,8 @@ def post_read_response(post: Post, request: Request) -> PostRead:
         )
         for pm in post.medias
     ]
-    return response.model_copy(update={"medias": medias})
+    cover = media_read_response(post.cover_media, request) if post.cover_media else None
+    return response.model_copy(update={"medias": medias, "cover_media": cover})
 
 
 @router.get(
