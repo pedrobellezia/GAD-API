@@ -18,6 +18,7 @@ class ClientRead(BaseModel):
     id: UUID
     user: UserRead
     agency: AgencyPublicRead | None
+    is_premium: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

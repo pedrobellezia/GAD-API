@@ -24,7 +24,9 @@ router = APIRouter()
 )
 async def route_authorize_url(
     user: User = Depends(get_current_user(UserType.client)),
+    db: AsyncSession = Depends(get_db),
 ):
+    await instagram_service.ensure_premium(db, user)
     return {"url": instagram_service.build_authorize_url(user)}
 
 
