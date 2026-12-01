@@ -42,6 +42,23 @@ POST_STATUS_LABELS = {
 }
 
 
+class PostFormat(StrEnum):
+    """Formato de publicação no Instagram. Define quais mídias o post aceita."""
+
+    feed = "feed"
+    reels = "reels"
+
+    @property
+    def label(self) -> str:
+        return POST_FORMAT_LABELS[self]
+
+
+POST_FORMAT_LABELS = {
+    PostFormat.feed: "Post",
+    PostFormat.reels: "Reels",
+}
+
+
 class Post(Base):
     __tablename__ = "posts"
 
@@ -73,6 +90,13 @@ class Post(Base):
     status: Mapped[PostStatus] = mapped_column(
         SQLEnum(PostStatus, name="poststatus"),
         default=PostStatus.draft,
+        nullable=False,
+    )
+
+    format: Mapped[PostFormat] = mapped_column(
+        SQLEnum(PostFormat, name="postformat"),
+        default=PostFormat.feed,
+        server_default=PostFormat.feed.value,
         nullable=False,
     )
 
