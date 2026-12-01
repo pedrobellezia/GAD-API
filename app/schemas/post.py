@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models import Post, PostStatus
+from app.models import Post, PostFormat, PostStatus
 from app.schemas.comment import CommentBaseRead
 from app.schemas.postmedia import PostMediaCreate, PostMediaRead
 from app.schemas.user import UserSummary
@@ -15,6 +15,7 @@ class PostCreate(BaseModel):
     title: NonEmptyStr
     content: NonEmptyStr
     client_id: UUID
+    format: PostFormat = PostFormat.feed
     medias: list[PostMediaCreate] | None = None
 
 
@@ -22,6 +23,7 @@ class PostUpdate(BaseModel):
     title: NonEmptyStr | None = None
     content: NonEmptyStr | None = None
     client_id: UUID | None = None
+    format: PostFormat | None = None
     version: int
     medias: list[PostMediaCreate] | None = None
 
@@ -40,6 +42,7 @@ class PostRead(BaseModel):
     id: UUID
     title: str
     content: str
+    format: PostFormat
     status: PostStatus
     version: int
     agency_id: UUID | None = None
@@ -69,6 +72,7 @@ class PostFilter(BaseModel):
     id: list[UUID] | None = None
     title: str | None = None
     status: list[PostStatus] | None = None
+    format: list[PostFormat] | None = None
     agency_id: list[UUID] | None = None
     client_id: list[UUID] | None = None
     writer_id: list[UUID] | None = None
@@ -85,6 +89,9 @@ class PostFilter(BaseModel):
 
         if self.status:
             query = query.where(Post.status.in_(self.status))
+
+        if self.format:
+            query = query.where(Post.format.in_(self.format))
 
         if self.agency_id:
             query = query.where(Post.agency_id.in_(self.agency_id))

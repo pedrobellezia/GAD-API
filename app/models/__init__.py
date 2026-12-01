@@ -7,7 +7,7 @@ from .instagram_account import InstagramAccount
 from .invite_token import InviteToken
 from .login_attempt import LoginAttempt
 from .media import Media, MediaType
-from .post import Post, PostStatus
+from .post import Post, PostFormat, PostStatus
 from .postmedia import PostMedia
 from .user import User, UserType
 from .writer import Writer
@@ -23,6 +23,7 @@ __all__ = [
     "Media",
     "MediaType",
     "Post",
+    "PostFormat",
     "PostStatus",
     "PostMedia",
     "InviteToken",

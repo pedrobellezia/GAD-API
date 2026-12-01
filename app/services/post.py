@@ -9,7 +9,9 @@ from app.exceptions import CustomAppError, CustomErrorType
 from app.models import (
     Client,
     Media,
+    MediaType,
     Post,
+    PostFormat,
     PostMedia,
     PostStatus,
     User,
@@ -25,6 +27,39 @@ from app.schemas import (
     PostWriterUpdate,
 )
 from app.services.audit_log import record_audit
+
+# Limite do Instagram para carrossel
+FEED_MAX_MEDIAS = 10
+
+
+def validate_post_format(
+    post_format: PostFormat, media_types: list[MediaType], *, complete: bool
+) -> None:
+    """Confere se as mídias combinam com o formato.
+
+    `complete` é usado fora do rascunho: aí o post precisa estar pronto para publicar.
+    """
+    if post_format == PostFormat.reels:
+        if len(media_types) > 1 or any(t != MediaType.video for t in media_types):
+            raise CustomAppError(
+                message="O Reels aceita apenas um vídeo",
+                error_type=CustomErrorType.bad_request,
+            )
+        return
+
+    if len(media_types) > FEED_MAX_MEDIAS:
+        raise CustomAppError(
+            message=f"Um post aceita no máximo {FEED_MAX_MEDIAS} mídias",
+            error_type=CustomErrorType.bad_request,
+        )
+    if complete and media_types == [MediaType.video]:
+        raise CustomAppError(
+            message=(
+                "Um vídeo sozinho é publicado como Reels. "
+                "Mude o formato do post para Reels."
+            ),
+            error_type=CustomErrorType.bad_request,
+        )
 
 
 async def _validate_post_medias(
@@ -64,6 +99,10 @@ async def _validate_post_medias(
         validated.append((media, media_item.position))
 
     return validated
+
+
+def _media_types(validated: list[tuple[Media, int]]) -> list[MediaType]:
+    return [media.media_type for media, _ in sorted(validated, key=lambda v: v[1])]
 
 
 async def get_posts(
@@ -182,19 +221,28 @@ async def create_post(
             error_type=CustomErrorType.bad_request,
         )
 
+    # RN-10: Verificar se as mídias existem, pertencem à agência e não possuem duplicatas
+    validated_medias = (
+        await _validate_post_medias(db, agency_id, post_data.medias)
+        if post_data.medias
+        else []
+    )
+    validate_post_format(
+        post_data.format, _media_types(validated_medias), complete=False
+    )
+
     new_post = Post(
         title=post_data.title,
         content=post_data.content,
         client_id=post_data.client_id,
         agency_id=agency_id,
         writer_id=user.id,
+        format=post_data.format,
     )
     db.add(new_post)
     await db.flush()
 
-    if post_data.medias:
-        # RN-10: Verificar se as mídias existem, pertencem à agência e não possuem duplicatas
-        validated_medias = await _validate_post_medias(db, agency_id, post_data.medias)
+    if validated_medias:
         for media, position in validated_medias:
             post_media = PostMedia(
                 post_id=new_post.id,
@@ -294,6 +342,15 @@ async def update_post(
                 else str(previous_client_id)
             )
 
+    previous_format = post.format
+    format_changed = post_data.format is not None and post_data.format != post.format
+    if format_changed and post.status != PostStatus.draft:
+        raise CustomAppError(
+            message="O formato só pode ser alterado enquanto o post é rascunho",
+            error_type=CustomErrorType.bad_request,
+        )
+
+    final_media_types = [pm.media.media_type for pm in post.medias]
     medias_changed = False
     if post_data.medias is not None:
         old_medias_list = list(post.medias)
@@ -312,6 +369,7 @@ async def update_post(
             media.id: position for media, position in validated_medias
         }
         medias_changed = old_positions != new_positions
+        final_media_types = _media_types(validated_medias)
 
         if medias_changed:
             # Remover mídias antigas do post e efetivar DELETE antes de inserir as novas
@@ -367,6 +425,16 @@ async def update_post(
                 )
             )
 
+    if format_changed:
+        post.format = post_data.format
+        audit_events.append(
+            (
+                "format_change",
+                f"{user.name} alterou o formato do post '{post.title}' de "
+                f"'{previous_format.label}' para '{post.format.label}'.",
+            )
+        )
+
     if post_data.medias is not None:
         if medias_changed:
             post.updated_at = datetime.now(UTC)
@@ -410,6 +478,10 @@ async def update_post(
             post.status = PostStatus.draft
     elif previous_status == PostStatus.approved and audit_events:
         post.status = PostStatus.review
+
+    validate_post_format(
+        post.format, final_media_types, complete=post.status != PostStatus.draft
+    )
 
     for action_name, event_message in audit_events:
         await record_audit(
@@ -479,6 +551,11 @@ async def transition_post_status(
         raise CustomAppError(
             message="O post precisa ter pelo menos uma mídia para entrar em revisão",
             error_type=CustomErrorType.bad_request,
+        )
+
+    if next_status != PostStatus.draft:
+        validate_post_format(
+            post.format, [pm.media.media_type for pm in post.medias], complete=True
         )
 
     if next_status != PostStatus.draft and post.client_id is None:
