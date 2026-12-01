@@ -341,6 +341,18 @@ async def get_media_for_view(
                 .limit(1)
             )
             is not None
+        ) or (
+            # Capa do Reels de um post do cliente
+            await db.scalar(
+                select(Post.id)
+                .where(
+                    Post.cover_media_id == media.id,
+                    Post.client_id == user.id,
+                    Post.status != PostStatus.draft,
+                )
+                .limit(1)
+            )
+            is not None
         )
 
     if not authorized:
@@ -432,9 +444,13 @@ async def delete_media(
         )
 
     posts = [post_media.post for post_media in media.post_medias]
+    # Posts que usam a mídia como capa do Reels
+    cover_posts = list(
+        await db.scalars(select(Post).where(Post.cover_media_id == media.id))
+    )
     if any(
         post.status in (PostStatus.approved, PostStatus.denied, PostStatus.published)
-        for post in posts
+        for post in [*posts, *cover_posts]
     ):
         raise CustomAppError(
             message="A mídia não pode ser excluída porque está vinculada a um post final",
@@ -471,6 +487,23 @@ async def delete_media(
                     f"de '{previous_status.label}' para '{post.status.label}'."
                 ),
             )
+
+    for post in cover_posts:
+        post.cover_media_id = None
+        post.updated_at = datetime.now(UTC)
+        await record_audit(
+            db,
+            user=user,
+            action="cover_remove",
+            resource_type="post",
+            resource_id=post.id,
+            resource_name=post.title,
+            agency_id=media.agency_id,
+            message=(
+                f"{user.name} excluiu a mídia '{media.alias}', que era a capa do "
+                f"Reels '{post.title}'."
+            ),
+        )
 
     filename = media.filename
     await record_audit(

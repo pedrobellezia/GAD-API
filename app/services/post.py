@@ -101,6 +101,31 @@ async def _validate_post_medias(
     return validated
 
 
+async def _validate_cover(
+    db: AsyncSession,
+    agency_id: UUID | None,
+    post_format: PostFormat,
+    cover_media_id: UUID,
+) -> Media:
+    if post_format != PostFormat.reels:
+        raise CustomAppError(
+            message="Apenas o Reels pode ter capa",
+            error_type=CustomErrorType.bad_request,
+        )
+    media = await db.scalar(select(Media).where(Media.id == cover_media_id))
+    if not media or media.agency_id != agency_id:
+        raise CustomAppError(
+            message="A capa é inválida ou não pertence à agência",
+            error_type=CustomErrorType.bad_request,
+        )
+    if media.media_type != MediaType.image:
+        raise CustomAppError(
+            message="A capa do Reels precisa ser uma imagem",
+            error_type=CustomErrorType.bad_request,
+        )
+    return media
+
+
 def _media_types(validated: list[tuple[Media, int]]) -> list[MediaType]:
     return [media.media_type for media, _ in sorted(validated, key=lambda v: v[1])]
 
@@ -115,6 +140,7 @@ async def get_posts(
         selectinload(Post.comments),
         selectinload(Post.client).selectinload(Client.user),
         selectinload(Post.writer).selectinload(Writer.user),
+        selectinload(Post.cover_media),
     )
 
     # Permissões de Visibilidade (RN-16, RN-17)
@@ -158,6 +184,7 @@ async def get_post_by_id(
             selectinload(Post.comments),
             selectinload(Post.client).selectinload(Client.user),
             selectinload(Post.writer).selectinload(Writer.user),
+            selectinload(Post.cover_media),
         )
         .where(Post.id == post_id)
         .execution_options(populate_existing=True)
@@ -230,6 +257,8 @@ async def create_post(
     validate_post_format(
         post_data.format, _media_types(validated_medias), complete=False
     )
+    if post_data.cover_media_id is not None:
+        await _validate_cover(db, agency_id, post_data.format, post_data.cover_media_id)
 
     new_post = Post(
         title=post_data.title,
@@ -238,6 +267,7 @@ async def create_post(
         agency_id=agency_id,
         writer_id=user.id,
         format=post_data.format,
+        cover_media_id=post_data.cover_media_id,
     )
     db.add(new_post)
     await db.flush()
@@ -434,6 +464,35 @@ async def update_post(
                 f"'{previous_format.label}' para '{post.format.label}'.",
             )
         )
+
+    # Capa: só no Reels. Ao virar Post, a capa sai junto.
+    if "cover_media_id" in post_data.model_fields_set:
+        target_cover_id = post_data.cover_media_id
+    elif post.format != PostFormat.reels:
+        target_cover_id = None
+    else:
+        target_cover_id = post.cover_media_id
+    if target_cover_id != post.cover_media_id:
+        if target_cover_id is None:
+            post.cover_media_id = None
+            audit_events.append(
+                (
+                    "cover_remove",
+                    f"{user.name} retirou a capa do Reels '{post.title}'.",
+                )
+            )
+        else:
+            cover = await _validate_cover(
+                db, post.agency_id, post.format, target_cover_id
+            )
+            post.cover_media_id = cover.id
+            audit_events.append(
+                (
+                    "cover_change",
+                    f"{user.name} definiu a mídia '{cover.alias}' como capa do "
+                    f"Reels '{post.title}'.",
+                )
+            )
 
     if post_data.medias is not None:
         if medias_changed:

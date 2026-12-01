@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models import Post, PostFormat, PostStatus
 from app.schemas.comment import CommentBaseRead
+from app.schemas.media import MediaRead
 from app.schemas.postmedia import PostMediaCreate, PostMediaRead
 from app.schemas.user import UserSummary
 from app.utils.types import NonEmptyStr
@@ -16,6 +17,7 @@ class PostCreate(BaseModel):
     content: NonEmptyStr
     client_id: UUID
     format: PostFormat = PostFormat.feed
+    cover_media_id: UUID | None = None
     medias: list[PostMediaCreate] | None = None
 
 
@@ -24,6 +26,8 @@ class PostUpdate(BaseModel):
     content: NonEmptyStr | None = None
     client_id: UUID | None = None
     format: PostFormat | None = None
+    # Enviar null remove a capa
+    cover_media_id: UUID | None = None
     version: int
     medias: list[PostMediaCreate] | None = None
 
@@ -43,6 +47,7 @@ class PostRead(BaseModel):
     title: str
     content: str
     format: PostFormat
+    cover_media: MediaRead | None = None
     status: PostStatus
     version: int
     agency_id: UUID | None = None
