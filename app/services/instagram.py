@@ -55,6 +55,37 @@ def _ensure_configured() -> None:
         )
 
 
+PREMIUM_REQUIRED_MESSAGE = (
+    "Conectar o Instagram está disponível no plano premium. Fale com a sua agência."
+)
+
+
+async def ensure_premium(db: AsyncSession, user: User) -> None:
+    """Só cliente premium conecta o Instagram."""
+    client = await db.get(Client, user.id)
+    if client is None or not client.is_premium:
+        raise CustomAppError(
+            message=PREMIUM_REQUIRED_MESSAGE,
+            error_type=CustomErrorType.forbidden,
+        )
+
+
+async def remove_account(
+    db: AsyncSession, account: InstagramAccount, *, actor: User, message: str
+) -> None:
+    """Apaga a conta conectada e registra no histórico. Não faz commit."""
+    username = account.username
+    await db.delete(account)
+    await record_audit(
+        db,
+        user=actor,
+        action="instagram_disconnected",
+        resource_type="instagram",
+        resource_name=f"@{username}",
+        message=message,
+    )
+
+
 def build_authorize_url(user: User) -> str:
     _ensure_configured()
     params = {
@@ -90,6 +121,7 @@ async def connect(
     db: AsyncSession, user: User, code: str, state: str
 ) -> InstagramAccount:
     _ensure_configured()
+    await ensure_premium(db, user)
     if not verify_instagram_state(state, user.id):
         raise CustomAppError(
             message="A solicitação de conexão expirou ou é inválida. Tente conectar de novo.",
@@ -164,15 +196,11 @@ async def disconnect(db: AsyncSession, user: User) -> None:
             message="Nenhuma conta do Instagram conectada",
             error_type=CustomErrorType.not_found,
         )
-    username = account.username
-    await db.delete(account)
-    await record_audit(
+    await remove_account(
         db,
-        user=user,
-        action="instagram_disconnected",
-        resource_type="instagram",
-        resource_name=f"@{username}",
-        message=f"{user.name} desconectou o Instagram @{username}",
+        account,
+        actor=user,
+        message=f"{user.name} desconectou o Instagram @{account.username}",
     )
     await db.commit()
 

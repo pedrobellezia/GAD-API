@@ -40,6 +40,8 @@ class AgencyMemberRead(BaseModel):
     user: UserSummary
     # Só para clientes: @ do Instagram conectado, para exibir nas listas
     instagram_username: str | None = None
+    # Só para clientes: plano premium (libera o Instagram)
+    is_premium: bool | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -55,8 +57,13 @@ class AgencyMemberRead(BaseModel):
                 "id": data.id,
                 "user": data.user,
                 "instagram_username": account.username if account else None,
+                "is_premium": getattr(data, "is_premium", None),
             }
         return data
+
+
+class ClientPremiumUpdate(BaseModel):
+    is_premium: bool
 
 
 class AgencyFilter(BaseModel):

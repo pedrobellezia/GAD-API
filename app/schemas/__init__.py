@@ -4,6 +4,7 @@ from .agency import (
     AgencyMemberRead,
     AgencyPublicRead,
     AgencyRead,
+    ClientPremiumUpdate,
 )
 from .audit_log import AuditLogRead
 from .auth import (
@@ -44,6 +45,7 @@ __all__ = [
     "AgencyRead",
     "AgencyPublicRead",
     "AgencyMemberRead",
+    "ClientPremiumUpdate",
     "AgencyFilter",
     "AuditLogRead",
     "ClientCreate",

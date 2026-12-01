@@ -16,6 +16,7 @@ from app.models import (
     Agency,
     Client,
     Designer,
+    InstagramAccount,
     InviteToken,
     Media,
     Post,
@@ -31,6 +32,7 @@ from app.services.attempt_limit import (
     record_failed_attempt,
 )
 from app.services.audit_log import record_audit
+from app.services.instagram import remove_account
 from app.services.invite_token import (
     invite_token_expiry_cutoff,
     normalize_invite_token,
@@ -252,6 +254,9 @@ async def unlink_member(
                 ),
             )
     elif isinstance(member, Client):
+        # Sem agência não há premium; o Instagram conectado cai junto
+        if member.is_premium:
+            await _apply_premium(db, member, False, actor=actor, agency_id=agency_id)
         posts = list(
             (
                 await db.scalars(
@@ -341,3 +346,67 @@ async def get_member_agency(db: AsyncSession, member) -> Agency:
         )
 
     return agency
+
+
+async def _apply_premium(
+    db: AsyncSession, client: Client, is_premium: bool, *, actor: User, agency_id
+) -> None:
+    """Liga ou desliga o premium. Ao desligar, o Instagram do cliente é desconectado.
+
+    Espera `client.user` carregado. Não faz commit.
+    """
+    client.is_premium = is_premium
+    client.premium_changed_at = datetime.now(UTC)
+    client_name = client.user.name
+    await record_audit(
+        db,
+        user=actor,
+        action="premium_on" if is_premium else "premium_off",
+        resource_type="user",
+        resource_id=client.id,
+        resource_name=client_name,
+        agency_id=agency_id,
+        message=(
+            f"{actor.name} ativou o premium de '{client_name}'."
+            if is_premium
+            else f"{actor.name} desativou o premium de '{client_name}'."
+        ),
+    )
+    account = (
+        None
+        if is_premium
+        else await db.scalar(
+            select(InstagramAccount).where(InstagramAccount.client_id == client.id)
+        )
+    )
+    if account is not None:
+        await remove_account(
+            db,
+            account,
+            actor=actor,
+            message=(
+                f"O Instagram @{account.username} de '{client_name}' foi desconectado "
+                "porque o premium foi desativado."
+            ),
+        )
+
+
+async def set_client_premium(
+    db: AsyncSession, agency_user: User, client_id, is_premium: bool
+) -> Client:
+    query = select(Client).options(
+        selectinload(Client.user), selectinload(Client.instagram_account)
+    )
+    client = await db.scalar(query.where(Client.id == client_id))
+    if not client or client.agency_id != agency_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Cliente não encontrado"
+        )
+    if client.is_premium != is_premium:
+        await _apply_premium(
+            db, client, is_premium, actor=agency_user, agency_id=agency_user.id
+        )
+        await db.commit()
+    return await db.scalar(
+        query.where(Client.id == client_id).execution_options(populate_existing=True)
+    )

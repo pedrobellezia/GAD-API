@@ -9,6 +9,7 @@ from app.models import Client, Designer, User, UserType, Writer
 from app.schemas import (
     AgencyMemberRead,
     AgencyPublicRead,
+    ClientPremiumUpdate,
     DetailsResponse,
     InviteTokenPayload,
 )
@@ -19,6 +20,7 @@ from app.services.agency import (
     get_my_designers,
     get_my_writers,
     link_member_by_token,
+    set_client_premium,
     unlink_member,
 )
 from app.services.user import get_profile
@@ -119,6 +121,23 @@ async def route_get_clients(
         return await get_my_clients(db=db, agency_id=user.id)
     member = await resolve_profile(user)
     return await get_my_clients(db=db, agency_id=member.agency_id)
+
+
+@router.patch(
+    path="/clients/{client_id}/premium",
+    response_model=AgencyMemberRead,
+    status_code=status.HTTP_200_OK,
+    summary="Liga ou desliga o premium do cliente (libera o Instagram)",
+)
+async def route_set_client_premium(
+    client_id: UUID,
+    payload: ClientPremiumUpdate,
+    user: User = Depends(get_current_user(UserType.agency)),
+    db: AsyncSession = Depends(get_db),
+):
+    return await set_client_premium(
+        db=db, agency_user=user, client_id=client_id, is_premium=payload.is_premium
+    )
 
 
 @router.get(
