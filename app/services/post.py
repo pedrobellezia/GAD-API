@@ -29,7 +29,7 @@ from app.schemas import (
 from app.services.audit_log import record_audit
 
 # Limite do Instagram para carrossel
-FEED_MAX_MEDIAS = 10
+FEED_MAX_MEDIAS = 20
 
 
 def validate_post_format(
