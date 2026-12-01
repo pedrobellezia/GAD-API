@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -30,7 +31,11 @@ from app.models import (
 )
 from app.schemas import MediaDesignerUpdate, MediaUpdate
 from app.services.audit_log import record_audit
+from app.services.media_probe import apply_probe, probe_media_file
 from app.services.thumbnail import remove_thumbnail
+from app.utils.instagram_rules import MediaUse, compatible_uses, media_use_issues
+
+logger = logging.getLogger(__name__)
 
 
 class MediaFileInfo(BaseModel):
@@ -101,6 +106,33 @@ async def store_media_file(file: UploadFile, extension: str):
             await asyncio.to_thread(full_path.unlink)
 
 
+async def _probe_new_media(media: Media) -> None:
+    """Lê as medidas da mídia recém-salva.
+
+    Recusa o arquivo ilegível e o vídeo que não serve para nenhum uso do Instagram.
+    Imagem sempre passa: qualquer imagem serve de capa do Reels.
+    """
+    path = LOCAL_STORAGE_PATH / media.filename
+    try:
+        probe = await asyncio.to_thread(probe_media_file, path, media.media_type)
+    except Exception as exc:
+        logger.warning("Falha ao ler as medidas de %s", media.filename, exc_info=True)
+        raise CustomAppError(
+            message="Não foi possível ler o arquivo. Ele pode estar corrompido.",
+            error_type=CustomErrorType.bad_request,
+        ) from exc
+    apply_probe(media, probe)
+
+    if media.media_type == MediaType.video and not compatible_uses(media):
+        issues = media_use_issues(media, MediaUse.reels)
+        raise CustomAppError(
+            message=(
+                f"O vídeo não pode ser publicado no Instagram: {'; '.join(issues)}."
+            ),
+            error_type=CustomErrorType.bad_request,
+        )
+
+
 async def upload_medias(
     db: AsyncSession,
     *,
@@ -139,19 +171,24 @@ async def upload_medias(
                     file=file,
                     extension=file_info.extension,
                 )
-                filename_list.append(filename)
-
-                medias.append(
-                    Media(
-                        alias=alias,
-                        filename=filename,
-                        media_type=file_info.media_type,
-                        mime_type=file_info.mime_type,
-                        size_bytes=size_bytes,
-                        designer_id=member.id,
-                        agency_id=member.agency_id,
-                    )
+                media = Media(
+                    alias=alias,
+                    filename=filename,
+                    media_type=file_info.media_type,
+                    mime_type=file_info.mime_type,
+                    size_bytes=size_bytes,
+                    designer_id=member.id,
+                    agency_id=member.agency_id,
                 )
+                try:
+                    await _probe_new_media(media)
+                except CustomAppError:
+                    await asyncio.to_thread(
+                        (LOCAL_STORAGE_PATH / filename).unlink, missing_ok=True
+                    )
+                    raise
+                filename_list.append(filename)
+                medias.append(media)
             except CustomAppError as exc:
                 file_errors.append(
                     {

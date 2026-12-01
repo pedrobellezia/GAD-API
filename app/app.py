@@ -46,13 +46,30 @@ async def _instagram_token_refresh_loop() -> None:
         await asyncio.sleep(INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS * 3600)
 
 
+async def _media_probe_backfill() -> None:
+    from app.services.media_probe import backfill_media_probes
+
+    try:
+        async with AsyncSessionLocal() as db:
+            count = await backfill_media_probes(db)
+        if count:
+            logger.info("Medidas lidas de mídias antigas: %s", count)
+    except Exception:
+        logger.exception("Falha ao ler as medidas das mídias antigas")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = asyncio.create_task(_instagram_token_refresh_loop())
+    tasks = [
+        asyncio.create_task(_instagram_token_refresh_loop()),
+        asyncio.create_task(_media_probe_backfill()),
+    ]
     yield
-    task.cancel()
-    with suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="Gad API", lifespan=lifespan)
