@@ -277,6 +277,7 @@ async def unlink_member(
             changed_status = previous_status in (
                 PostStatus.review,
                 PostStatus.approved,
+                PostStatus.changes_requested,
                 PostStatus.scheduled,
             )
             if removed_client:

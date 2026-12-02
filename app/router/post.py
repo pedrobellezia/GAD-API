@@ -12,6 +12,7 @@ from app.schemas import (
     CommentCreate,
     CommentRead,
     DetailsResponse,
+    PostChangeRequest,
     PostCreate,
     PostFilter,
     PostMediaRead,
@@ -210,6 +211,23 @@ async def transition_post_status_route(
         post_id=post_id,
         status_data=status_data,
     )
+    return post_read_response(post, request, user)
+
+
+@router.post(
+    "/{post_id}/request-changes",
+    status_code=status.HTTP_200_OK,
+    response_model=PostRead,
+    summary="Cliente pede alterações (comentário obrigatório)",
+)
+async def request_changes_route(
+    post_id: UUID,
+    payload: PostChangeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user(UserType.client)),
+):
+    post = await post_service.request_changes(db, user, post_id, payload)
     return post_read_response(post, request, user)
 
 
