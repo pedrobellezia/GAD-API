@@ -8,7 +8,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import IntegrityError
 
 from app.core import get_env
-from app.core.config import INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS
+from app.core.config import (
+    INSTAGRAM_PUBLISH_LOOP_SECONDS,
+    INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS,
+)
 from app.core.database import AsyncSessionLocal
 from app.exceptions import (
     CustomAppError,
@@ -46,6 +49,17 @@ async def _instagram_token_refresh_loop() -> None:
         await asyncio.sleep(INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS * 3600)
 
 
+async def _instagram_publish_loop() -> None:
+    from app.services.instagram_publish import run_publish_cycle, wait_for_work
+
+    while True:
+        try:
+            await run_publish_cycle(AsyncSessionLocal)
+        except Exception:
+            logger.exception("Falha no ciclo de publicação no Instagram")
+        await wait_for_work(INSTAGRAM_PUBLISH_LOOP_SECONDS)
+
+
 async def _media_probe_backfill() -> None:
     from app.services.media_probe import backfill_media_probes
 
@@ -63,6 +77,7 @@ async def lifespan(_: FastAPI):
     tasks = [
         asyncio.create_task(_instagram_token_refresh_loop()),
         asyncio.create_task(_media_probe_backfill()),
+        asyncio.create_task(_instagram_publish_loop()),
     ]
     yield
     for task in tasks:

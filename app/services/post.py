@@ -1,13 +1,16 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import SCHEDULE_MAX_DAYS, SCHEDULE_MIN_MINUTES
+from app.core.signing import signing_configured
 from app.exceptions import CustomAppError, CustomErrorType
 from app.models import (
     Client,
+    InstagramAccount,
     Media,
     MediaType,
     Post,
@@ -22,12 +25,19 @@ from app.schemas import (
     PostCreate,
     PostFilter,
     PostMediaCreate,
+    PostPublishRequest,
     PostStatusUpdate,
     PostUpdate,
+    PostVersionPayload,
     PostWriterUpdate,
 )
 from app.services.audit_log import record_audit
+from app.services.instagram import needs_reconnect
+from app.services.instagram_publish import caption_issue, wake_publisher
 from app.utils.instagram_rules import MediaUse, media_use_error
+
+# Horário de Brasília (sem horário de verão desde 2019), usado no histórico
+BRAZIL_TZ = timezone(timedelta(hours=-3))
 
 # Limite do Instagram para carrossel
 FEED_MAX_MEDIAS = 20
@@ -87,6 +97,38 @@ def _validate_media_uses(
             raise CustomAppError(
                 message=message, error_type=CustomErrorType.bad_request
             )
+
+
+def ensure_not_locked(post: Post) -> None:
+    """Agendado e Publicando travam o post: o que vai ao ar é o que foi aprovado."""
+    if post.status == PostStatus.scheduled:
+        raise CustomAppError(
+            message="O post está agendado. Cancele o agendamento para alterá-lo.",
+            error_type=CustomErrorType.bad_request,
+        )
+    if post.status == PostStatus.publishing:
+        raise CustomAppError(
+            message="O post está sendo publicado no Instagram e não pode ser alterado.",
+            error_type=CustomErrorType.bad_request,
+        )
+
+
+def clear_publish_error(post: Post) -> None:
+    post.publish_error = None
+    post.publish_failed_at = None
+
+
+def freeze_publication(post: Post) -> None:
+    """Registro permanente da publicação (ver Post.published_*). Espera
+    post.client.user e post.writer.user carregados."""
+    post.published_at = datetime.now(UTC)
+    post.published_client_name = (
+        post.client.user.name if post.client and post.client.user else None
+    )
+    post.published_writer_name = (
+        post.writer.user.name if post.writer and post.writer.user else None
+    )
+    clear_publish_error(post)
 
 
 async def _validate_post_medias(
@@ -168,6 +210,7 @@ async def get_posts(
         selectinload(Post.client).selectinload(Client.user),
         selectinload(Post.writer).selectinload(Writer.user),
         selectinload(Post.cover_media),
+        selectinload(Post.instagram_media),
     )
 
     # Permissões de Visibilidade (RN-16, RN-17)
@@ -212,6 +255,7 @@ async def get_post_by_id(
             selectinload(Post.client).selectinload(Client.user),
             selectinload(Post.writer).selectinload(Writer.user),
             selectinload(Post.cover_media),
+            selectinload(Post.instagram_media),
         )
         .where(Post.id == post_id)
         .execution_options(populate_existing=True)
@@ -360,6 +404,7 @@ async def update_post(
             message="Posts negados ou publicados não podem ser alterados",
             error_type=CustomErrorType.bad_request,
         )
+    ensure_not_locked(post)
 
     previous_title = post.title
     previous_content = post.content
@@ -564,6 +609,8 @@ async def update_post(
             post.status = PostStatus.draft
     elif previous_status == PostStatus.approved and audit_events:
         post.status = PostStatus.review
+    if post.status != PostStatus.approved:
+        clear_publish_error(post)
 
     complete = post.status != PostStatus.draft
     final_cover = (
@@ -627,11 +674,13 @@ async def transition_post_status(
             message="Posts negados ou publicados não podem ter o status alterado",
             error_type=CustomErrorType.bad_request,
         )
+    ensure_not_locked(post)
 
     allowed_transitions = {
         PostStatus.draft: {PostStatus.review},
         PostStatus.review: {PostStatus.approved, PostStatus.denied, PostStatus.draft},
-        PostStatus.approved: {PostStatus.published, PostStatus.draft},
+        # Publicado só pelo Instagram (POST /posts/{id}/publish)
+        PostStatus.approved: {PostStatus.draft},
     }
     if next_status not in allowed_transitions.get(current_status, set()):
         raise CustomAppError(
@@ -681,16 +730,13 @@ async def transition_post_status(
             error_type=CustomErrorType.forbidden,
         )
 
+    if next_status != PostStatus.draft:
+        issue = caption_issue(post.content)
+        if issue:
+            raise CustomAppError(message=issue, error_type=CustomErrorType.bad_request)
+
     post.status = next_status
-    if next_status == PostStatus.published:
-        # Registro permanente da publicação (ver Post.published_*)
-        post.published_at = datetime.now(UTC)
-        post.published_client_name = (
-            post.client.user.name if post.client and post.client.user else None
-        )
-        post.published_writer_name = (
-            post.writer.user.name if post.writer and post.writer.user else None
-        )
+    clear_publish_error(post)
     await record_audit(
         db,
         user=user,
@@ -733,6 +779,7 @@ async def update_post_writer(
             message="Posts negados ou publicados não podem ser alterados",
             error_type=CustomErrorType.bad_request,
         )
+    ensure_not_locked(post)
 
     previous_writer_user = (
         await db.scalar(select(User).where(User.id == previous_writer_id))
@@ -824,6 +871,7 @@ async def delete_post(
             message="Posts publicados não podem ser excluídos",
             error_type=CustomErrorType.bad_request,
         )
+    ensure_not_locked(post)
 
     await record_audit(
         db,
@@ -837,3 +885,166 @@ async def delete_post(
     )
     await db.delete(post)
     await db.commit()
+
+
+def _ensure_can_publish(user: User, post: Post) -> None:
+    """Mesma regra de quem podia marcar Publicado: a agência dona e o redator autor."""
+    if user.type == UserType.agency and post.agency_id == user.id:
+        return
+    if user.type == UserType.writer and post.writer_id == user.id:
+        return
+    raise CustomAppError(
+        message="Apenas a agência responsável ou o redator autor podem publicar",
+        error_type=CustomErrorType.forbidden,
+    )
+
+
+def _check_version(post: Post, version: int) -> None:
+    if post.version != version:
+        raise CustomAppError(
+            message="O post foi modificado por outro usuário. Recarregue e tente novamente.",
+            error_type=CustomErrorType.conflict,
+        )
+
+
+async def _ensure_publishable(db: AsyncSession, post: Post) -> InstagramAccount:
+    if not signing_configured():
+        raise CustomAppError(
+            message="A publicação no Instagram não está configurada no servidor",
+            error_type=CustomErrorType.internal_server_error,
+        )
+    client = post.client
+    if client is None or not client.is_premium:
+        raise CustomAppError(
+            message="Publicar no Instagram está disponível para clientes premium",
+            error_type=CustomErrorType.bad_request,
+        )
+    account = await db.scalar(
+        select(InstagramAccount).where(InstagramAccount.client_id == post.client_id)
+    )
+    if account is None:
+        raise CustomAppError(
+            message="O cliente ainda não conectou o Instagram",
+            error_type=CustomErrorType.bad_request,
+        )
+    if needs_reconnect(account):
+        raise CustomAppError(
+            message=(
+                "A conexão com o Instagram do cliente expirou. "
+                "Peça para ele reconectar."
+            ),
+            error_type=CustomErrorType.bad_request,
+        )
+    validate_post_format(
+        post.format,
+        [pm.media for pm in post.medias],
+        complete=True,
+        cover=post.cover_media,
+    )
+    issue = caption_issue(post.content)
+    if issue:
+        raise CustomAppError(message=issue, error_type=CustomErrorType.bad_request)
+    return account
+
+
+async def request_publish(
+    db: AsyncSession, user: User, post_id: UUID, data: PostPublishRequest
+) -> Post:
+    """Publica agora (sem data) ou agenda. Também é o "Tentar de novo"."""
+    post = await get_post_by_id(db, post_id, user=user)
+    _ensure_can_publish(user, post)
+    _check_version(post, data.version)
+    if post.status != PostStatus.approved:
+        raise CustomAppError(
+            message="Só posts aprovados podem ser publicados",
+            error_type=CustomErrorType.bad_request,
+        )
+    account = await _ensure_publishable(db, post)
+
+    now = datetime.now(UTC)
+    scheduled_for = data.scheduled_for
+    if scheduled_for is not None:
+        if scheduled_for.tzinfo is None:
+            scheduled_for = scheduled_for.replace(tzinfo=UTC)
+        if scheduled_for < now + timedelta(minutes=SCHEDULE_MIN_MINUTES):
+            raise CustomAppError(
+                message=(
+                    f"Agende com pelo menos {SCHEDULE_MIN_MINUTES} minutos de "
+                    "antecedência, ou publique agora"
+                ),
+                error_type=CustomErrorType.bad_request,
+            )
+        if scheduled_for > now + timedelta(days=SCHEDULE_MAX_DAYS):
+            raise CustomAppError(
+                message="Agende para no máximo 6 meses à frente",
+                error_type=CustomErrorType.bad_request,
+            )
+
+    retry = post.publish_error is not None
+    clear_publish_error(post)
+    post.publish_requested_by_id = user.id
+    post.publish_step = None
+    post.publish_attempts = 0
+    post.ig_container_id = None
+    post.ig_children_ids = None
+    post.publish_warning = None
+    if scheduled_for is None:
+        post.status = PostStatus.publishing
+        post.scheduled_for = None
+        post.publish_started_at = now
+        post.publish_checked_at = None
+        action = "instagram_publish"
+        message = (
+            f"{user.name} {'tentou de novo publicar' if retry else 'publicou'} o post "
+            f"'{post.title}' no Instagram @{account.username}."
+        )
+    else:
+        post.status = PostStatus.scheduled
+        post.scheduled_for = scheduled_for
+        action = "instagram_schedule"
+        local = scheduled_for.astimezone(BRAZIL_TZ).strftime("%d/%m/%Y às %H:%M")
+        message = (
+            f"{user.name} agendou o post '{post.title}' para {local} "
+            f"no Instagram @{account.username}."
+        )
+    await record_audit(
+        db,
+        user=user,
+        action=action,
+        resource_type="post",
+        resource_id=post.id,
+        resource_name=post.title,
+        agency_id=post.agency_id,
+        message=message,
+    )
+    await db.commit()
+    if scheduled_for is None:
+        wake_publisher()
+    return await get_post_by_id(db, post.id)
+
+
+async def cancel_schedule(
+    db: AsyncSession, user: User, post_id: UUID, data: PostVersionPayload
+) -> Post:
+    post = await get_post_by_id(db, post_id, user=user)
+    _ensure_can_publish(user, post)
+    _check_version(post, data.version)
+    if post.status != PostStatus.scheduled:
+        raise CustomAppError(
+            message="O post não está agendado",
+            error_type=CustomErrorType.bad_request,
+        )
+    post.status = PostStatus.approved
+    post.scheduled_for = None
+    await record_audit(
+        db,
+        user=user,
+        action="instagram_schedule_cancel",
+        resource_type="post",
+        resource_id=post.id,
+        resource_name=post.title,
+        agency_id=post.agency_id,
+        message=f"{user.name} cancelou o agendamento do post '{post.title}'.",
+    )
+    await db.commit()
+    return await get_post_by_id(db, post.id)

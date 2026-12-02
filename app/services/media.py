@@ -32,6 +32,7 @@ from app.models import (
 from app.schemas import MediaDesignerUpdate, MediaUpdate
 from app.services.audit_log import record_audit
 from app.services.media_probe import apply_probe, probe_media_file
+from app.services.publish_file import remove_publish_file
 from app.services.thumbnail import remove_thumbnail
 from app.utils.instagram_rules import MediaUse, compatible_uses, media_use_issues
 
@@ -486,7 +487,14 @@ async def delete_media(
         await db.scalars(select(Post).where(Post.cover_media_id == media.id))
     )
     if any(
-        post.status in (PostStatus.approved, PostStatus.denied, PostStatus.published)
+        post.status
+        in (
+            PostStatus.approved,
+            PostStatus.denied,
+            PostStatus.scheduled,
+            PostStatus.publishing,
+            PostStatus.published,
+        )
         for post in [*posts, *cover_posts]
     ):
         raise CustomAppError(
@@ -559,6 +567,7 @@ async def delete_media(
     await db.commit()
 
     await remove_thumbnail(filename)
+    await asyncio.to_thread(remove_publish_file, media)
     path = get_media_path(filename)
     if path.exists():
         try:
