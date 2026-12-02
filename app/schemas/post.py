@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models import Post, PostFormat, PostStatus, PublishError
-from app.schemas.comment import CommentBaseRead
+from app.schemas.comment import CommentRead
 from app.schemas.media import MediaRead
 from app.schemas.postmedia import PostMediaCreate, PostMediaRead
 from app.schemas.user import UserSummary
@@ -84,7 +84,8 @@ class PostRead(BaseModel):
     publish_warning: str | None = None
     instagram_permalink: str | None = None
     medias: list[PostMediaRead] = []
-    comments: list[CommentBaseRead] = []
+    # Com o resumo público do autor (nome e foto), para o card mostrar o último
+    comments: list[CommentRead] = []
     created_at: datetime
     updated_at: datetime
 

@@ -208,7 +208,7 @@ async def get_posts(
 ) -> list[Post]:
     query = select(Post).options(
         selectinload(Post.medias).selectinload(PostMedia.media),
-        selectinload(Post.comments),
+        selectinload(Post.comments).selectinload(Comment.author),
         selectinload(Post.client).selectinload(Client.user),
         selectinload(Post.writer).selectinload(Writer.user),
         selectinload(Post.cover_media),
@@ -253,7 +253,7 @@ async def get_post_by_id(
         select(Post)
         .options(
             selectinload(Post.medias).selectinload(PostMedia.media),
-            selectinload(Post.comments),
+            selectinload(Post.comments).selectinload(Comment.author),
             selectinload(Post.client).selectinload(Client.user),
             selectinload(Post.writer).selectinload(Writer.user),
             selectinload(Post.cover_media),
