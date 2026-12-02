@@ -60,3 +60,20 @@ INSTAGRAM_REFRESH_JOB_INTERVAL_HOURS = 12
 
 if not LOCAL_STORAGE_PATH.exists():
     LOCAL_STORAGE_PATH.mkdir(parents=True)
+
+# Publicação no Instagram. A Meta baixa as mídias por uma URL pública assinada
+# (HMAC com MEDIA_SIGNING_KEY) em PUBLIC_API_URL. Sem as duas, publicar responde
+# que a publicação não está configurada.
+MEDIA_SIGNING_KEY = get_env("MEDIA_SIGNING_KEY")
+PUBLIC_API_URL = (get_env("PUBLIC_API_URL") or "").rstrip("/")
+MEDIA_SIGNED_URL_TTL_MINUTES = 120
+INSTAGRAM_PUBLISH_LOOP_SECONDS = 30
+# Intervalo entre consultas ao status de um container (a Meta pede no máximo 1/min)
+INSTAGRAM_CONTAINER_CHECK_SECONDS = 55
+INSTAGRAM_PUBLISH_TIMEOUT_MINUTES = 30
+INSTAGRAM_PUBLISH_MAX_ATTEMPTS = 5
+INSTAGRAM_CAPTION_MAX_CHARS = 2200
+INSTAGRAM_CAPTION_MAX_HASHTAGS = 30
+INSTAGRAM_CAPTION_MAX_MENTIONS = 20
+SCHEDULE_MIN_MINUTES = 5
+SCHEDULE_MAX_DAYS = 180

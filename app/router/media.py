@@ -1,3 +1,4 @@
+import asyncio
 from uuid import UUID
 
 from fastapi import (
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_profile, get_current_user
+from app.core.signing import verify_media_signature
 from app.exceptions import CustomAppError, CustomErrorType
 from app.models import Designer, Media, MediaType, User, UserType
 from app.schemas import (
@@ -31,6 +33,7 @@ from app.services.media import (
     update_media_designer,
     upload_medias,
 )
+from app.services.publish_file import prepare_publish_file
 from app.services.thumbnail import ensure_thumbnail
 
 router = APIRouter()
@@ -143,6 +146,45 @@ async def route_serve_media_file(
         media_type=media.mime_type,
         filename=media.filename,
         headers=MEDIA_CACHE_HEADERS,
+    )
+
+
+@router.get(
+    path="/{media_id}/public",
+    name="serve_media_public",
+    response_class=FileResponse,
+    summary="Arquivo da mídia para a Meta baixar ao publicar (URL assinada)",
+    include_in_schema=False,
+)
+async def route_serve_media_public(
+    media_id: UUID,
+    exp: int,
+    sig: str,
+    db: AsyncSession = Depends(get_db),
+):
+    if not verify_media_signature(media_id, exp, sig):
+        raise CustomAppError(
+            message="Link inválido ou vencido",
+            error_type=CustomErrorType.forbidden,
+        )
+    media = await db.get(Media, media_id)
+    if media is None:
+        raise CustomAppError(
+            message="Mídia não encontrada", error_type=CustomErrorType.not_found
+        )
+    try:
+        path = await asyncio.to_thread(
+            prepare_publish_file, media, get_media_path(media.filename)
+        )
+    except Exception as err:
+        raise CustomAppError(
+            message="Arquivo da mídia não encontrado",
+            error_type=CustomErrorType.not_found,
+        ) from err
+    return FileResponse(
+        path=path,
+        media_type="video/mp4" if media.media_type == MediaType.video else "image/jpeg",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models import Post, PostFormat, PostStatus
+from app.models import Post, PostFormat, PostStatus, PublishError
 from app.schemas.comment import CommentBaseRead
 from app.schemas.media import MediaRead
 from app.schemas.postmedia import PostMediaCreate, PostMediaRead
@@ -37,6 +37,17 @@ class PostStatusUpdate(BaseModel):
     version: int
 
 
+class PostPublishRequest(BaseModel):
+    """Sem data publica agora; com data, agenda."""
+
+    version: int
+    scheduled_for: datetime | None = None
+
+
+class PostVersionPayload(BaseModel):
+    version: int
+
+
 class PostWriterUpdate(BaseModel):
     writer_id: UUID | None = None
     version: int
@@ -58,6 +69,13 @@ class PostRead(BaseModel):
     published_at: datetime | None = None
     published_client_name: str | None = None
     published_writer_name: str | None = None
+    # Publicação no Instagram. publish_error é a categoria da última falha (o post
+    # segue Aprovado); não vai para o cliente.
+    scheduled_for: datetime | None = None
+    publish_error: PublishError | None = None
+    publish_failed_at: datetime | None = None
+    publish_warning: str | None = None
+    instagram_permalink: str | None = None
     medias: list[PostMediaRead] = []
     comments: list[CommentBaseRead] = []
     created_at: datetime

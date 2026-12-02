@@ -15,9 +15,11 @@ from app.schemas import (
     PostCreate,
     PostFilter,
     PostMediaRead,
+    PostPublishRequest,
     PostRead,
     PostStatusUpdate,
     PostUpdate,
+    PostVersionPayload,
     PostWriterUpdate,
 )
 from app.services import post as post_service
@@ -30,7 +32,7 @@ def comment_read_response(comment: Comment) -> CommentRead:
     return CommentRead.model_validate(comment)
 
 
-def post_read_response(post: Post, request: Request) -> PostRead:
+def post_read_response(post: Post, request: Request, user: User) -> PostRead:
     response = PostRead.model_validate(post)
     medias = [
         PostMediaRead(
@@ -40,7 +42,17 @@ def post_read_response(post: Post, request: Request) -> PostRead:
         for pm in post.medias
     ]
     cover = media_read_response(post.cover_media, request) if post.cover_media else None
-    return response.model_copy(update={"medias": medias, "cover_media": cover})
+    update = {
+        "medias": medias,
+        "cover_media": cover,
+        "instagram_permalink": (
+            post.instagram_media.permalink if post.instagram_media else None
+        ),
+    }
+    # Falha de publicação é assunto da agência e do redator: o cliente vê Aprovado
+    if user.type == UserType.client:
+        update |= {"publish_error": None, "publish_failed_at": None}
+    return response.model_copy(update=update)
 
 
 @router.get(
@@ -114,7 +126,7 @@ async def create_post_route(
         user=user,
         post_data=post_data,
     )
-    return post_read_response(post, request)
+    return post_read_response(post, request, user)
 
 
 @router.get(
@@ -134,7 +146,7 @@ async def get_posts_route(
         user=user,
         filters=filters,
     )
-    return [post_read_response(post, request) for post in posts]
+    return [post_read_response(post, request, user) for post in posts]
 
 
 @router.get(
@@ -154,7 +166,7 @@ async def get_post_by_id_route(
         post_id=post_id,
         user=user,
     )
-    return post_read_response(post, request)
+    return post_read_response(post, request, user)
 
 
 @router.patch(
@@ -176,7 +188,7 @@ async def update_post_route(
         post_id=post_id,
         post_data=post_data,
     )
-    return post_read_response(post, request)
+    return post_read_response(post, request, user)
 
 
 @router.patch(
@@ -198,7 +210,41 @@ async def transition_post_status_route(
         post_id=post_id,
         status_data=status_data,
     )
-    return post_read_response(post, request)
+    return post_read_response(post, request, user)
+
+
+@router.post(
+    "/{post_id}/publish",
+    status_code=status.HTTP_200_OK,
+    response_model=PostRead,
+    summary="Publicar no Instagram agora ou agendar (também é o 'Tentar de novo')",
+)
+async def publish_post_route(
+    post_id: UUID,
+    payload: PostPublishRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user(UserType.agency, UserType.writer)),
+):
+    post = await post_service.request_publish(db, user, post_id, payload)
+    return post_read_response(post, request, user)
+
+
+@router.post(
+    "/{post_id}/schedule/cancel",
+    status_code=status.HTTP_200_OK,
+    response_model=PostRead,
+    summary="Cancelar o agendamento (o post volta para Aprovado)",
+)
+async def cancel_schedule_route(
+    post_id: UUID,
+    payload: PostVersionPayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user(UserType.agency, UserType.writer)),
+):
+    post = await post_service.cancel_schedule(db, user, post_id, payload)
+    return post_read_response(post, request, user)
 
 
 @router.patch(
@@ -220,7 +266,7 @@ async def update_post_writer_route(
         post_id=post_id,
         writer_data=writer_data,
     )
-    return post_read_response(post, request)
+    return post_read_response(post, request, user)
 
 
 @router.delete(

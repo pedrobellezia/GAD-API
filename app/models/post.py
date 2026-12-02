@@ -15,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SQLEnum,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core import Base
@@ -25,6 +26,10 @@ class PostStatus(StrEnum):
     review = "review"
     approved = "approved"
     denied = "denied"
+    # Aprovado e esperando a hora marcada para publicar no Instagram (travado)
+    scheduled = "scheduled"
+    # Sendo publicado no Instagram pelo worker (travado)
+    publishing = "publishing"
     published = "published"
 
     @property
@@ -38,6 +43,8 @@ POST_STATUS_LABELS = {
     PostStatus.review: "Em revisão",
     PostStatus.approved: "Aprovado",
     PostStatus.denied: "Reprovado",
+    PostStatus.scheduled: "Agendado",
+    PostStatus.publishing: "Publicando",
     PostStatus.published: "Publicado",
 }
 
@@ -51,6 +58,22 @@ class PostFormat(StrEnum):
     @property
     def label(self) -> str:
         return POST_FORMAT_LABELS[self]
+
+
+# Status em que o post não pode ser editado nem excluído
+LOCKED_STATUSES = (PostStatus.scheduled, PostStatus.publishing)
+
+
+class PublishError(StrEnum):
+    """Por que a publicação no Instagram falhou. O texto mostrado é fixo (ver
+    app/services/instagram_publish.py); o erro bruto da Meta vai só para o log."""
+
+    token = "token"
+    not_connected = "not_connected"
+    media = "media"
+    rate_limit = "rate_limit"
+    uncertain = "uncertain"
+    unknown = "unknown"
 
 
 POST_FORMAT_LABELS = {
@@ -117,10 +140,43 @@ class Post(Base):
         String(255), nullable=True
     )
 
+    # Publicação no Instagram. Falha não é status: o post volta para Aprovado com
+    # publish_error preenchido, e tudo isso é limpo ao publicar de novo ou editar.
+    scheduled_for: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    publish_requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Passo do worker, para retomar depois de um restart sem publicar duas vezes
+    publish_step: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    publish_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    publish_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    publish_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    ig_container_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ig_children_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    publish_error: Mapped[PublishError | None] = mapped_column(
+        SQLEnum(PublishError, name="publisherror"), nullable=True
+    )
+    publish_failed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Publicado com ressalva (ex.: a Meta não anexou a legenda)
+    publish_warning: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     agency: Mapped[Agency] = relationship(back_populates="posts")
     client: Mapped[Client] = relationship(back_populates="posts")
     writer: Mapped[Writer] = relationship(back_populates="posts")
     cover_media: Mapped[Media | None] = relationship("Media")
+    instagram_media: Mapped[InstagramMedia | None] = relationship(
+        back_populates="post", uselist=False
+    )
 
     medias: Mapped[list[PostMedia]] = relationship(
         "PostMedia",

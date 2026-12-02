@@ -4,10 +4,11 @@ from .client import Client
 from .comment import Comment
 from .designer import Designer
 from .instagram_account import InstagramAccount
+from .instagram_media import InstagramMedia
 from .invite_token import InviteToken
 from .login_attempt import LoginAttempt
 from .media import Media, MediaType
-from .post import Post, PostFormat, PostStatus
+from .post import LOCKED_STATUSES, Post, PostFormat, PostStatus, PublishError
 from .postmedia import PostMedia
 from .user import User, UserType
 from .writer import Writer
@@ -30,4 +31,7 @@ __all__ = [
     "LoginAttempt",
     "Designer",
     "InstagramAccount",
+    "InstagramMedia",
+    "LOCKED_STATUSES",
+    "PublishError",
 ]

@@ -269,15 +269,23 @@ async def unlink_member(
         )
         for post in posts:
             previous_status = post.status
-            removed_client = post.status != PostStatus.published
+            # Publicado é registro; um post no meio da publicação termina
+            removed_client = post.status not in (
+                PostStatus.published,
+                PostStatus.publishing,
+            )
             changed_status = previous_status in (
                 PostStatus.review,
                 PostStatus.approved,
+                PostStatus.scheduled,
             )
             if removed_client:
                 post.client_id = None
             if changed_status:
                 post.status = PostStatus.draft
+                post.scheduled_for = None
+                post.publish_error = None
+                post.publish_failed_at = None
             if removed_client:
                 await record_audit(
                     db,
@@ -372,6 +380,8 @@ async def _apply_premium(
             else f"{actor.name} desativou o premium de '{client_name}'."
         ),
     )
+    if not is_premium:
+        await _cancel_schedules(db, client, actor=actor, agency_id=agency_id)
     account = (
         None
         if is_premium
@@ -387,6 +397,33 @@ async def _apply_premium(
             message=(
                 f"O Instagram @{account.username} de '{client_name}' foi desconectado "
                 "porque o premium foi desativado."
+            ),
+        )
+
+
+async def _cancel_schedules(
+    db: AsyncSession, client: Client, *, actor: User, agency_id
+) -> None:
+    """Sem premium não há publicação: os agendados voltam para Aprovado."""
+    posts = await db.scalars(
+        select(Post).where(
+            Post.client_id == client.id, Post.status == PostStatus.scheduled
+        )
+    )
+    for post in posts.all():
+        post.status = PostStatus.approved
+        post.scheduled_for = None
+        await record_audit(
+            db,
+            user=actor,
+            action="instagram_schedule_cancel",
+            resource_type="post",
+            resource_id=post.id,
+            resource_name=post.title,
+            agency_id=agency_id,
+            message=(
+                f"O agendamento do post '{post.title}' foi cancelado porque o "
+                f"premium de '{client.user.name}' foi desativado."
             ),
         )
 

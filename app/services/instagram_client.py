@@ -22,20 +22,59 @@ PROFILE_FIELDS = (
     "followers_count,follows_count,media_count"
 )
 TIMEOUT = httpx.Timeout(10.0)
+# Criar container e publicar podem demorar mais (a Meta baixa o arquivo)
+PUBLISH_TIMEOUT = httpx.Timeout(60.0)
 # Código da Graph API para token inválido, vencido ou revogado
 INVALID_TOKEN_CODE = 190
+# Permissão negada ou retirada pelo usuário
+PERMISSION_CODES = {10} | set(range(200, 300))
+# Limite de chamadas (4, 17, 32, 613) e limite de publicações (9 / 2207042)
+RATE_LIMIT_CODES = {4, 9, 17, 32, 613}
+PUBLISH_LIMIT_SUBCODE = 2207042
 
 
 class InstagramApiError(Exception):
-    def __init__(self, message: str, code: int | None = None, status: int = 0):
+    def __init__(
+        self,
+        message: str,
+        code: int | None = None,
+        status: int = 0,
+        *,
+        subcode: int | None = None,
+        transient: bool = False,
+    ):
         super().__init__(message)
         self.message = message
         self.code = code
         self.status = status
+        self.subcode = subcode
+        self.transient = transient
 
     @property
     def is_invalid_token(self) -> bool:
         return self.code == INVALID_TOKEN_CODE
+
+    @property
+    def is_permission(self) -> bool:
+        return self.code in PERMISSION_CODES
+
+    @property
+    def is_rate_limited(self) -> bool:
+        return self.code in RATE_LIMIT_CODES or self.subcode == PUBLISH_LIMIT_SUBCODE
+
+    @property
+    def is_media_rejected(self) -> bool:
+        """A Meta recusou o arquivo (formato, proporção, download)."""
+        if self.subcode == PUBLISH_LIMIT_SUBCODE:
+            return False
+        return (self.subcode is not None and 2207000 <= self.subcode < 2208000) or (
+            self.code is not None and 36000 <= self.code < 37000
+        )
+
+    @property
+    def is_retryable(self) -> bool:
+        """Falha passageira: rede, erro 5xx ou `is_transient` da Meta."""
+        return self.transient or self.status == 0 or self.status >= 500
 
 
 @dataclass
@@ -61,13 +100,17 @@ def _raise_for_error(response: httpx.Response) -> dict:
         or f"Erro {response.status_code} na API do Instagram"
     )
     raise InstagramApiError(
-        message, code=error.get("code"), status=response.status_code
+        message,
+        code=error.get("code"),
+        status=response.status_code,
+        subcode=error.get("error_subcode"),
+        transient=bool(error.get("is_transient")),
     )
 
 
-async def _request(method: str, url: str, **kwargs) -> dict:
+async def _request(method: str, url: str, *, timeout=TIMEOUT, **kwargs) -> dict:
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(method, url, **kwargs)
     except httpx.HTTPError as err:
         raise InstagramApiError("Não foi possível falar com o Instagram") from err
@@ -130,3 +173,71 @@ async def fetch_profile(token: str) -> dict:
         f"{GRAPH_URL}/{INSTAGRAM_GRAPH_VERSION}/me",
         params={"fields": PROFILE_FIELDS, "access_token": token},
     )
+
+
+def _graph(path: str) -> str:
+    return f"{GRAPH_URL}/{INSTAGRAM_GRAPH_VERSION}/{path}"
+
+
+async def create_container(token: str, ig_user_id: str, params: dict) -> str:
+    """Cria um container de mídia (imagem, vídeo, Reels, item ou carrossel)."""
+    data = await _request(
+        "POST",
+        _graph(f"{ig_user_id}/media"),
+        data={**params, "access_token": token},
+        timeout=PUBLISH_TIMEOUT,
+    )
+    return str(data["id"])
+
+
+async def get_container_status(token: str, container_id: str) -> str:
+    """IN_PROGRESS, FINISHED, PUBLISHED, ERROR ou EXPIRED."""
+    data = await _request(
+        "GET",
+        _graph(container_id),
+        params={"fields": "status_code", "access_token": token},
+    )
+    return str(data.get("status_code") or "")
+
+
+async def publish_container(token: str, ig_user_id: str, container_id: str) -> dict:
+    """Publica o container. Pode voltar `config_issue` (ex.: legenda não anexada)."""
+    return await _request(
+        "POST",
+        _graph(f"{ig_user_id}/media_publish"),
+        data={"creation_id": container_id, "access_token": token},
+        timeout=PUBLISH_TIMEOUT,
+    )
+
+
+async def get_publishing_usage(token: str, ig_user_id: str) -> tuple[int, int]:
+    """(publicações nas últimas 24h, limite)."""
+    data = await _request(
+        "GET",
+        _graph(f"{ig_user_id}/content_publishing_limit"),
+        params={"fields": "quota_usage,config", "access_token": token},
+    )
+    item = (data.get("data") or [{}])[0]
+    config = item.get("config") or {}
+    return int(item.get("quota_usage") or 0), int(config.get("quota_total") or 50)
+
+
+async def get_media(token: str, media_id: str) -> dict:
+    return await _request(
+        "GET",
+        _graph(media_id),
+        params={"fields": "id,permalink,timestamp,media_type", "access_token": token},
+    )
+
+
+async def list_recent_media(token: str, limit: int = 10) -> list[dict]:
+    data = await _request(
+        "GET",
+        _graph("me/media"),
+        params={
+            "fields": "id,caption,permalink,timestamp",
+            "limit": limit,
+            "access_token": token,
+        },
+    )
+    return list(data.get("data") or [])

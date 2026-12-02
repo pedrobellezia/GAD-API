@@ -31,9 +31,11 @@ from .media import MediaDesignerUpdate, MediaRead, MediaUpdate
 from .post import (
     PostCreate,
     PostFilter,
+    PostPublishRequest,
     PostRead,
     PostStatusUpdate,
     PostUpdate,
+    PostVersionPayload,
     PostWriterUpdate,
 )
 from .postmedia import PostMediaCreate, PostMediaRead
@@ -79,8 +81,10 @@ __all__ = [
     "PostRead",
     "PostStatusUpdate",
     "PostUpdate",
+    "PostVersionPayload",
     "PostWriterUpdate",
     "PostFilter",
+    "PostPublishRequest",
     "ChangePasswordPayload",
     "ProfileUpdatePayload",
     "CommentCreate",
