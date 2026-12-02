@@ -615,6 +615,12 @@ async def update_post(
             post.status = PostStatus.draft
     elif previous_status == PostStatus.approved and audit_events:
         post.status = PostStatus.review
+    elif (
+        previous_status == PostStatus.changes_requested
+        and post.client_id != previous_client_id
+    ):
+        # O pedido era do cliente anterior: o novo cliente avalia o post do zero
+        post.status = PostStatus.review
     if post.status != PostStatus.approved:
         clear_publish_error(post)
 
