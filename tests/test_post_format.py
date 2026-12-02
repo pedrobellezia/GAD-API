@@ -33,13 +33,13 @@ def video(alias, **overrides):
 
 
 def test_draft_skips_instagram_rules():
-    validate_post_format(PostFormat.feed, [image("Story", 1080, 1920)], complete=False)
+    validate_post_format(PostFormat.feed, [image("Story", 1080, 2160)], complete=False)
 
 
 def test_single_vertical_image_blocked_in_review():
     with pytest.raises(CustomAppError, match="'Story'"):
         validate_post_format(
-            PostFormat.feed, [image("Story", 1080, 1920)], complete=True
+            PostFormat.feed, [image("Story", 1080, 2160)], complete=True
         )
 
 

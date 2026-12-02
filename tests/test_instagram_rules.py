@@ -50,8 +50,14 @@ def video(**overrides):
         (1080, 1350, True),  # 4:5
         (1080, 1080, True),  # 1:1
         (1200, 628, True),  # 1,91:1 arredondado
-        (1080, 1920, False),  # 9:16
-        (1080, 1440, False),  # 3:4
+        (1080, 1440, True),  # 3:4
+        (1080, 1620, True),  # 2:3
+        (1080, 1920, True),  # 9:16
+        (1080, 1929, True),  # logo acima do limite vertical (0,5599)
+        (1080, 563, True),  # 1,918:1
+        (1080, 1940, False),  # 0,5567: a Meta recusou
+        (1080, 1950, False),  # mais alto que 9:16
+        (1080, 559, False),  # 1,932:1: a Meta recusou
         (2000, 1000, False),  # 2:1
     ],
 )
@@ -63,8 +69,8 @@ def test_image_ratio_in_feed(width, height, fits):
     assert MediaUse.cover in compatible_uses(media)
 
 
-def test_vertical_image_only_fits_cover():
-    assert compatible_uses(image(1080, 1920)) == [MediaUse.cover]
+def test_too_tall_image_only_fits_cover():
+    assert compatible_uses(image(1080, 2160)) == [MediaUse.cover]
 
 
 def test_valid_video_fits_reels_and_carousel():
@@ -120,7 +126,7 @@ def test_unprobed_media_is_not_hidden():
 
 
 def test_error_message_names_media_and_reason():
-    message = media_use_error("Banner", image(1080, 1920), MediaUse.feed)
+    message = media_use_error("Banner", image(1080, 2160), MediaUse.feed)
     assert message is not None
     assert "'Banner'" in message
     assert "9:16" in message
