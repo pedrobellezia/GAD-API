@@ -33,10 +33,13 @@ MEDIA_USE_LABELS = {
     MediaUse.cover: "a capa do Reels",
 }
 
-# Proporção (largura / altura) de imagem no feed e no carrossel: de 4:5 a 1,91:1.
-# Uma folga pequena cobre arredondamentos como 1200x628.
-FEED_MIN_RATIO = 0.8 - 0.005
-FEED_MAX_RATIO = 1.91 + 0.005
+# Proporção (largura / altura) de imagem no feed e no carrossel: de 9:16 a 1,91:1.
+# Medido na API (v27.0, dez/2026), que vai além da documentação (4:5): a Meta
+# aceitou até 0,5573 e recusou 0,5567 na vertical; aceitou 1,9286 e recusou 1,9320
+# na horizontal (erro 36003/2207009, igual para item de carrossel). 9:16 e 3:4
+# publicaram sem corte. Os limites ficam logo dentro dos medidos.
+FEED_MIN_RATIO = 0.5575
+FEED_MAX_RATIO = 1.92
 
 REELS_MIN_SECONDS = 3
 REELS_MAX_SECONDS = 15 * 60
@@ -80,7 +83,8 @@ class ProbedMedia(Protocol):
 def _ratio_label(width: int, height: int) -> str:
     ratio = width / height
     for label, value in _KNOWN_RATIOS.items():
-        if abs(ratio - value) < 0.01:
+        # Folga pequena: 0,5567 (recusada) não pode virar "9:16" na mensagem
+        if abs(ratio - value) < 0.005:
             return label
     return f"{ratio:.2f}".replace(".", ",") + ":1"
 
@@ -93,7 +97,7 @@ def _image_feed_issues(media: ProbedMedia) -> list[str]:
         return []
     return [
         f"a proporção {_ratio_label(media.width, media.height)} não é aceita no "
-        "feed, que aceita de 4:5 (vertical) a 1,91:1 (horizontal)"
+        "feed, que aceita de 9:16 (vertical) a 1,91:1 (horizontal)"
     ]
 
 
