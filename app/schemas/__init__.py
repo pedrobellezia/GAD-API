@@ -29,6 +29,7 @@ from .invite_token import (
 )
 from .media import MediaDesignerUpdate, MediaRead, MediaUpdate
 from .post import (
+    PostChangeRequest,
     PostCreate,
     PostFilter,
     PostPublishRequest,
@@ -77,6 +78,7 @@ __all__ = [
     "MediaUpdate",
     "PostMediaCreate",
     "PostMediaRead",
+    "PostChangeRequest",
     "PostCreate",
     "PostRead",
     "PostStatusUpdate",

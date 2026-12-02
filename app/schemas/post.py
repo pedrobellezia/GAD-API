@@ -44,6 +44,13 @@ class PostPublishRequest(BaseModel):
     scheduled_for: datetime | None = None
 
 
+class PostChangeRequest(BaseModel):
+    """Pedido de alteração do cliente: o comentário diz o que mudar."""
+
+    version: int
+    comment: NonEmptyStr
+
+
 class PostVersionPayload(BaseModel):
     version: int
 

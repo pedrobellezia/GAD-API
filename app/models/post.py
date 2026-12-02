@@ -26,6 +26,8 @@ class PostStatus(StrEnum):
     review = "review"
     approved = "approved"
     denied = "denied"
+    # O cliente pediu ajustes (com comentário); o redator corrige e reenvia
+    changes_requested = "changes_requested"
     # Aprovado e esperando a hora marcada para publicar no Instagram (travado)
     scheduled = "scheduled"
     # Sendo publicado no Instagram pelo worker (travado)
@@ -43,6 +45,7 @@ POST_STATUS_LABELS = {
     PostStatus.review: "Em revisão",
     PostStatus.approved: "Aprovado",
     PostStatus.denied: "Reprovado",
+    PostStatus.changes_requested: "Alteração solicitada",
     PostStatus.scheduled: "Agendado",
     PostStatus.publishing: "Publicando",
     PostStatus.published: "Publicado",

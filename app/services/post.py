@@ -10,6 +10,7 @@ from app.core.signing import signing_configured
 from app.exceptions import CustomAppError, CustomErrorType
 from app.models import (
     Client,
+    Comment,
     InstagramAccount,
     Media,
     MediaType,
@@ -22,6 +23,7 @@ from app.models import (
     Writer,
 )
 from app.schemas import (
+    PostChangeRequest,
     PostCreate,
     PostFilter,
     PostMediaCreate,
@@ -605,9 +607,19 @@ async def update_post(
     removed_all_medias = post_data.medias is not None and not post_data.medias
 
     if removed_client or removed_all_medias:
-        if post.status in (PostStatus.review, PostStatus.approved):
+        if post.status in (
+            PostStatus.review,
+            PostStatus.approved,
+            PostStatus.changes_requested,
+        ):
             post.status = PostStatus.draft
     elif previous_status == PostStatus.approved and audit_events:
+        post.status = PostStatus.review
+    elif (
+        previous_status == PostStatus.changes_requested
+        and post.client_id != previous_client_id
+    ):
+        # O pedido era do cliente anterior: o novo cliente avalia o post do zero
         post.status = PostStatus.review
     if post.status != PostStatus.approved:
         clear_publish_error(post)
@@ -678,7 +690,9 @@ async def transition_post_status(
 
     allowed_transitions = {
         PostStatus.draft: {PostStatus.review},
+        # Alteração solicitada só pela rota própria (exige o comentário)
         PostStatus.review: {PostStatus.approved, PostStatus.denied, PostStatus.draft},
+        PostStatus.changes_requested: {PostStatus.review, PostStatus.draft},
         # Publicado só pelo Instagram (POST /posts/{id}/publish)
         PostStatus.approved: {PostStatus.draft},
     }
@@ -1047,4 +1061,40 @@ async def cancel_schedule(
         message=f"{user.name} cancelou o agendamento do post '{post.title}'.",
     )
     await db.commit()
+    return await get_post_by_id(db, post.id)
+
+
+async def request_changes(
+    db: AsyncSession, user: User, post_id: UUID, data: PostChangeRequest
+) -> Post:
+    """O cliente pede ajustes em vez de aprovar ou reprovar. O pedido vira um
+    comentário do post, e o post fica em Alteração solicitada até ser reenviado."""
+    post = await get_post_by_id(db, post_id, user=user)
+    if user.type != UserType.client or post.client_id != user.id:
+        raise CustomAppError(
+            message="Apenas o cliente do post pode solicitar alterações",
+            error_type=CustomErrorType.forbidden,
+        )
+    _check_version(post, data.version)
+    if post.status != PostStatus.review:
+        raise CustomAppError(
+            message="Só é possível solicitar alterações em posts em revisão",
+            error_type=CustomErrorType.bad_request,
+        )
+
+    db.add(Comment(post_id=post.id, author_id=user.id, content=data.comment))
+    post.status = PostStatus.changes_requested
+    await record_audit(
+        db,
+        user=user,
+        action="changes_requested",
+        resource_type="post",
+        resource_id=post.id,
+        resource_name=post.title,
+        agency_id=post.agency_id,
+        message=f"{user.name} solicitou alterações no post '{post.title}'.",
+    )
+    await db.commit()
+    # O comentário novo entra na resposta (a coleção já estava carregada)
+    await db.refresh(post, ["comments"])
     return await get_post_by_id(db, post.id)
