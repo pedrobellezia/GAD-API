@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
+from app.exceptions import CustomAppError, CustomErrorType
 from app.models import User, UserType
 from app.schemas import (
     AgencyRead,
@@ -39,9 +40,9 @@ async def _load_profile_response(db: AsyncSession, user: User):
         case UserType.designer:
             return await get_designer_me(db=db, user_id=user.id)
         case _:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Tipo de usuário inválido",
+            raise CustomAppError(
+                message="Tipo de usuário inválido",
+                error_type=CustomErrorType.bad_request,
             )
 
 
@@ -106,15 +107,13 @@ async def route_get_avatar(
     user: User = Depends(get_current_user()),
 ):
     if not user.avatar:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Avatar não encontrado",
+        raise CustomAppError(
+            message="Avatar não encontrado", error_type=CustomErrorType.not_found
         )
     path = get_media_path(user.avatar)
     if not path.is_file():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Avatar não encontrado",
+        raise CustomAppError(
+            message="Avatar não encontrado", error_type=CustomErrorType.not_found
         )
     return FileResponse(path=path)
 
@@ -129,9 +128,9 @@ async def route_delete_me(
     db: AsyncSession = Depends(get_db),
 ):
     if user.type == UserType.agency:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="A desativação de agências não está disponível",
+        raise CustomAppError(
+            message="A desativação de agências não está disponível",
+            error_type=CustomErrorType.forbidden,
         )
 
     await deactivate_user(db=db, user=user)

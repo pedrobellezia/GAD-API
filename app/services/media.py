@@ -69,7 +69,7 @@ async def detect_file_type(file: UploadFile) -> tuple[str, str]:
 
     if mime not in ALLOWED_FILE_TYPES:
         raise CustomAppError(
-            message=f"Tipo de arquivo não suportado: {mime}",
+            message="Formato de arquivo não aceito. Envie JPEG, PNG ou MP4.",
             error_type=CustomErrorType.unsupported_media_type,
         )
     extension: str = ALLOWED_FILE_TYPES[mime]
@@ -91,7 +91,7 @@ async def store_media_file(file: UploadFile, extension: str):
                 if total_size > MAX_FILE_BYTES:
                     raise CustomAppError(
                         message=(
-                            f"O arquivo {file.filename} excede o tamanho máximo permitido de {MAX_FILE_BYTES} bytes"
+                            f"O arquivo {file.filename} passa de {MAX_FILE_BYTES // (1024 * 1024)} MB, o limite por arquivo"
                         ),
                         error_type=CustomErrorType.payload_too_large,
                         filename=file.filename,
@@ -150,7 +150,7 @@ async def upload_medias(
 
     if len(aliases) != len(files):
         raise CustomAppError(
-            message="O número de aliases deve ser igual ao número de arquivos",
+            message="Cada arquivo precisa de um nome",
             error_type=CustomErrorType.bad_request,
         )
 
@@ -163,7 +163,7 @@ async def upload_medias(
             try:
                 if not alias or not alias.strip():
                     raise CustomAppError(
-                        message="O alias da mídia não pode ser vazio",
+                        message="Dê um nome para a mídia",
                         error_type=CustomErrorType.bad_request,
                     )
                 file_info = await validate_media_file(file)
@@ -286,7 +286,7 @@ async def update_media_designer(
         )
         if not designer:
             raise CustomAppError(
-                message="Designer inválido ou não vinculado à agência da mídia",
+                message="Este designer não é da agência da mídia",
                 error_type=CustomErrorType.bad_request,
             )
         media.designer_id = designer.id
@@ -407,7 +407,7 @@ def get_media_path(filename: str) -> Path:
     path = (root / filename).resolve()
     if path.parent != root:
         raise CustomAppError(
-            message="Caminho de mídia inválido",
+            message="Mídia não encontrada",
             error_type=CustomErrorType.internal_server_error,
         )
     return path
@@ -432,7 +432,7 @@ async def update_media(
         authorized = user.type == UserType.designer and media.designer_id == user.id
     if not authorized:
         raise CustomAppError(
-            message="Apenas o Designer criador ou a Agência pode editar a mídia",
+            message="Só o designer que enviou a mídia ou a agência podem editá-la",
             error_type=CustomErrorType.forbidden,
         )
 
@@ -477,7 +477,7 @@ async def delete_media(
         authorized = user.type == UserType.designer and media.designer_id == user.id
     if not authorized:
         raise CustomAppError(
-            message="Apenas o Designer criador ou a Agência pode excluir a mídia",
+            message="Só o designer que enviou a mídia ou a agência podem excluí-la",
             error_type=CustomErrorType.forbidden,
         )
 
@@ -574,6 +574,6 @@ async def delete_media(
             await asyncio.to_thread(path.unlink)
         except OSError as exc:
             raise CustomAppError(
-                message="Mídia removida do banco, mas não foi possível remover o arquivo",
+                message="A mídia foi excluída, mas o arquivo não pôde ser apagado do servidor",
                 error_type=CustomErrorType.internal_server_error,
             ) from exc
