@@ -31,6 +31,8 @@ PERMISSION_CODES = {10} | set(range(200, 300))
 # Limite de chamadas (4, 17, 32, 613) e limite de publicações (9 / 2207042)
 RATE_LIMIT_CODES = {4, 9, 17, 32, 613}
 PUBLISH_LIMIT_SUBCODE = 2207042
+# "A ação foi bloqueada": a Meta restringiu a atividade da conta (antispam)
+ACTION_BLOCKED_SUBCODE = 2207051
 
 
 class InstagramApiError(Exception):
@@ -59,13 +61,17 @@ class InstagramApiError(Exception):
         return self.code in PERMISSION_CODES
 
     @property
+    def is_action_blocked(self) -> bool:
+        return self.subcode == ACTION_BLOCKED_SUBCODE
+
+    @property
     def is_rate_limited(self) -> bool:
         return self.code in RATE_LIMIT_CODES or self.subcode == PUBLISH_LIMIT_SUBCODE
 
     @property
     def is_media_rejected(self) -> bool:
         """A Meta recusou o arquivo (formato, proporção, download)."""
-        if self.subcode == PUBLISH_LIMIT_SUBCODE:
+        if self.subcode in (PUBLISH_LIMIT_SUBCODE, ACTION_BLOCKED_SUBCODE):
             return False
         return (self.subcode is not None and 2207000 <= self.subcode < 2208000) or (
             self.code is not None and 36000 <= self.code < 37000
@@ -235,7 +241,7 @@ async def list_recent_media(token: str, limit: int = 10) -> list[dict]:
         "GET",
         _graph("me/media"),
         params={
-            "fields": "id,caption,permalink,timestamp",
+            "fields": "id,caption,media_type,permalink,timestamp",
             "limit": limit,
             "access_token": token,
         },

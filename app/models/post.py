@@ -75,6 +75,8 @@ class PublishError(StrEnum):
     not_connected = "not_connected"
     media = "media"
     rate_limit = "rate_limit"
+    # Bloqueio de atividade da Meta na conta (proteção contra spam, 4/2207051)
+    blocked = "blocked"
     uncertain = "uncertain"
     unknown = "unknown"
 
