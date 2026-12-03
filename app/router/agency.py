@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_profile, get_current_user
+from app.exceptions import CustomAppError, CustomErrorType
 from app.models import Client, Designer, User, UserType, Writer
 from app.schemas import (
     AgencyMemberRead,
@@ -88,8 +89,8 @@ async def route_agency_member_unlink(
 ):
     member = await get_profile(db=db, user_id=user_id)
     if not member:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Usuario nao encontrado"
+        raise CustomAppError(
+            message="Usuário não encontrado", error_type=CustomErrorType.not_found
         )
     await unlink_member(
         db=db,

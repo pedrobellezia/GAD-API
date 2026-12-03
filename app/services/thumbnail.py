@@ -37,7 +37,7 @@ def get_thumbnail_path(filename: str) -> Path:
     path = (root / f"{Path(filename).stem}.webp").resolve()
     if path.parent != root:
         raise CustomAppError(
-            message="Caminho de miniatura inválido",
+            message="Miniatura indisponível",
             error_type=CustomErrorType.internal_server_error,
         )
     return path

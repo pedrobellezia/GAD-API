@@ -1,13 +1,13 @@
 import asyncio
 from uuid import UUID
 
-from fastapi import HTTPException, status
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core import pswd_hasher
+from app.exceptions import CustomAppError, CustomErrorType
 from app.models import Agency, Client, Designer, User, UserType, Writer
 from app.schemas import UserCreate, UserFilter
 from app.services.audit_log import record_audit
@@ -65,15 +65,14 @@ async def get_profile(
 
 async def deactivate_user(db: AsyncSession, user: User) -> None:
     if user.type == UserType.agency:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="A desativação de agências não está disponível",
+        raise CustomAppError(
+            message="A desativação de agências não está disponível",
+            error_type=CustomErrorType.forbidden,
         )
 
     if user.deleted_at is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A conta já está desativada",
+        raise CustomAppError(
+            message="A conta já está desativada", error_type=CustomErrorType.conflict
         )
 
     profile = await resolve_profile(user)
@@ -105,9 +104,9 @@ async def update_profile(
     db: AsyncSession, user: User, name: str | None, email: str | None
 ):
     if name is None and email is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Informe ao menos um campo para atualizar",
+        raise CustomAppError(
+            message="Informe ao menos um campo para atualizar",
+            error_type=CustomErrorType.bad_request,
         )
 
     if email is not None:
@@ -116,9 +115,9 @@ async def update_profile(
     if email is not None and email != user.email:
         existing = await db.scalar(select(User).where(User.email == email))
         if existing and existing.id != user.id:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="O email informado já está em uso",
+            raise CustomAppError(
+                message="Este e-mail já está em uso",
+                error_type=CustomErrorType.conflict,
             )
 
     previous_name = user.name
@@ -156,9 +155,8 @@ async def update_profile(
         await db.commit()
     except IntegrityError as err:
         await db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="O email informado já está em uso",
+        raise CustomAppError(
+            message="Este e-mail já está em uso", error_type=CustomErrorType.conflict
         ) from err
     return user
 
@@ -166,9 +164,9 @@ async def update_profile(
 async def update_avatar(db: AsyncSession, user: User, file) -> None:
     file_info = await validate_media_file(file)
     if file_info.media_type.value != "image":
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="O avatar deve ser uma imagem JPEG ou PNG",
+        raise CustomAppError(
+            message="O avatar deve ser uma imagem JPEG ou PNG",
+            error_type=CustomErrorType.unsupported_media_type,
         )
 
     filename, _ = await store_media_file(file, file_info.extension)

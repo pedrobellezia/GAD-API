@@ -164,7 +164,7 @@ async def _validate_post_medias(
         media = await db.scalar(select(Media).where(Media.id == media_item.media_id))
         if not media or media.agency_id != agency_id:
             raise CustomAppError(
-                message=f"Mídia {media_item.media_id} é inválida ou não pertence à agência",
+                message="Uma das mídias não existe ou não é da agência",
                 error_type=CustomErrorType.bad_request,
             )
         validated.append((media, media_item.position))
@@ -186,7 +186,7 @@ async def _validate_cover(
     media = await db.scalar(select(Media).where(Media.id == cover_media_id))
     if not media or media.agency_id != agency_id:
         raise CustomAppError(
-            message="A capa é inválida ou não pertence à agência",
+            message="A capa não existe ou não é da agência",
             error_type=CustomErrorType.bad_request,
         )
     if media.media_type != MediaType.image:
@@ -317,7 +317,7 @@ async def create_post(
     client = await db.scalar(select(Client).where(Client.id == post_data.client_id))
     if not client or client.agency_id != agency_id:
         raise CustomAppError(
-            message="Cliente informado é inválido ou não pertence à agência",
+            message="Este cliente não é da agência",
             error_type=CustomErrorType.bad_request,
         )
 
@@ -396,14 +396,14 @@ async def update_post(
     # RN-21 / RNF-05: Controle de Concorrência
     if post.version != post_data.version:
         raise CustomAppError(
-            message="O post foi modificado por outro usuário. Recarregue e tente novamente.",
+            message="Outra pessoa alterou este post. Recarregue a página e tente de novo.",
             error_type=CustomErrorType.conflict,
         )
 
     # RN-20: Imutabilidade de posts em estados finais
     if post.status in (PostStatus.denied, PostStatus.published):
         raise CustomAppError(
-            message="Posts negados ou publicados não podem ser alterados",
+            message="Posts reprovados ou publicados não podem ser alterados",
             error_type=CustomErrorType.bad_request,
         )
     ensure_not_locked(post)
@@ -432,7 +432,7 @@ async def update_post(
             )
             if not new_client or new_client.agency_id != post.agency_id:
                 raise CustomAppError(
-                    message="Cliente informado é inválido ou não pertence à agência",
+                    message="Este cliente não é da agência",
                     error_type=CustomErrorType.bad_request,
                 )
 
@@ -674,7 +674,7 @@ async def transition_post_status(
 
     if post.version != status_data.version:
         raise CustomAppError(
-            message="O post foi modificado por outro usuário. Recarregue e tente novamente.",
+            message="Outra pessoa alterou este post. Recarregue a página e tente de novo.",
             error_type=CustomErrorType.conflict,
         )
 
@@ -683,7 +683,7 @@ async def transition_post_status(
 
     if current_status in (PostStatus.denied, PostStatus.published):
         raise CustomAppError(
-            message="Posts negados ou publicados não podem ter o status alterado",
+            message="Posts reprovados ou publicados não podem mudar de status",
             error_type=CustomErrorType.bad_request,
         )
     ensure_not_locked(post)
@@ -698,7 +698,7 @@ async def transition_post_status(
     }
     if next_status not in allowed_transitions.get(current_status, set()):
         raise CustomAppError(
-            message=f"Transição de {current_status.label} para {next_status.label} não permitida",
+            message=f"Não é possível passar de {current_status.label} para {next_status.label}",
             error_type=CustomErrorType.bad_request,
         )
 
@@ -784,13 +784,13 @@ async def update_post_writer(
 
     if post.version != writer_data.version:
         raise CustomAppError(
-            message="O post foi modificado por outro usuário. Recarregue e tente novamente.",
+            message="Outra pessoa alterou este post. Recarregue a página e tente de novo.",
             error_type=CustomErrorType.conflict,
         )
 
     if post.status in (PostStatus.denied, PostStatus.published):
         raise CustomAppError(
-            message="Posts negados ou publicados não podem ser alterados",
+            message="Posts reprovados ou publicados não podem ser alterados",
             error_type=CustomErrorType.bad_request,
         )
     ensure_not_locked(post)
@@ -818,7 +818,7 @@ async def update_post_writer(
         )
         if not writer:
             raise CustomAppError(
-                message="Redator inválido ou não vinculado à agência do post",
+                message="Este redator não é da agência do post",
                 error_type=CustomErrorType.bad_request,
             )
         post.writer_id = writer.id
@@ -916,7 +916,7 @@ def _ensure_can_publish(user: User, post: Post) -> None:
 def _check_version(post: Post, version: int) -> None:
     if post.version != version:
         raise CustomAppError(
-            message="O post foi modificado por outro usuário. Recarregue e tente novamente.",
+            message="Outra pessoa alterou este post. Recarregue a página e tente de novo.",
             error_type=CustomErrorType.conflict,
         )
 
