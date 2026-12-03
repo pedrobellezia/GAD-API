@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import (
@@ -25,7 +25,7 @@ from app.core.security import (
     verify_instagram_state,
 )
 from app.exceptions import CustomAppError, CustomErrorType
-from app.models import Client, InstagramAccount, User, UserType
+from app.models import Client, InstagramAccount, InstagramMedia, User, UserType
 from app.services import instagram_client as ig
 from app.services.audit_log import record_audit
 
@@ -165,9 +165,21 @@ async def connect(
     account = await db.scalar(
         select(InstagramAccount).where(InstagramAccount.client_id == user.id)
     )
+    previous_username = None
     if account is None:
         account = InstagramAccount(client_id=user.id, ig_user_id=ig_user_id)
         db.add(account)
+    elif account.ig_user_id != ig_user_id:
+        # Trocou de conta: os posts antigos continuam ligados ao ig_user_id da conta
+        # que publicou, nunca a este registro (que passa a ser da conta nova)
+        previous_username = account.username
+        await db.execute(
+            update(InstagramMedia)
+            .where(InstagramMedia.instagram_account_id == account.id)
+            .values(instagram_account_id=None)
+        )
+        account.rate_limited_until = None
+        account.token_invalid_at = None
     account.ig_user_id = ig_user_id
     _apply_token(account, token)
     _apply_profile(account, profile)
@@ -180,7 +192,12 @@ async def connect(
         resource_type="instagram",
         resource_id=account.id,
         resource_name=f"@{account.username}",
-        message=f"{user.name} conectou o Instagram @{account.username}",
+        message=(
+            f"{user.name} trocou o Instagram de @{previous_username} para "
+            f"@{account.username}"
+            if previous_username
+            else f"{user.name} conectou o Instagram @{account.username}"
+        ),
     )
     await db.commit()
     await db.refresh(account)

@@ -72,6 +72,19 @@ INSTAGRAM_PUBLISH_LOOP_SECONDS = 30
 INSTAGRAM_CONTAINER_CHECK_SECONDS = 55
 INSTAGRAM_PUBLISH_TIMEOUT_MINUTES = 30
 INSTAGRAM_PUBLISH_MAX_ATTEMPTS = 5
+
+# Métricas do Instagram
+INSTAGRAM_INSIGHTS_JOB_INTERVAL_HOURS = 6
+# Números de um post lidos há menos que isso vêm do banco, sem chamar a Meta
+INSTAGRAM_MEDIA_INSIGHTS_TTL_MINUTES = 30
+# A tarefa periódica atualiza os posts publicados nesse período
+INSTAGRAM_MEDIA_INSIGHTS_RECENT_DAYS = 30
+# Dias da conta guardados na primeira leitura (a Meta só guarda 90)
+INSTAGRAM_ACCOUNT_BACKFILL_DAYS = 30
+# A Meta fecha os números de um dia com até 48 h de atraso: relê os últimos dias
+INSTAGRAM_ACCOUNT_REREAD_DAYS = 3
+# Pausa quando a Meta avisa limite de chamadas
+INSTAGRAM_RATE_LIMIT_PAUSE_MINUTES = 60
 INSTAGRAM_CAPTION_MAX_CHARS = 2200
 INSTAGRAM_CAPTION_MAX_HASHTAGS = 30
 INSTAGRAM_CAPTION_MAX_MENTIONS = 20

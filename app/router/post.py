@@ -23,6 +23,8 @@ from app.schemas import (
     PostVersionPayload,
     PostWriterUpdate,
 )
+from app.schemas.instagram import InstagramMediaInsights
+from app.services import instagram_insights
 from app.services import post as post_service
 from app.services.comment import create_comment, delete_comment, get_comments
 
@@ -212,6 +214,19 @@ async def transition_post_status_route(
         status_data=status_data,
     )
     return post_read_response(post, request, user)
+
+
+@router.get(
+    "/{post_id}/instagram",
+    response_model=InstagramMediaInsights,
+    summary="Link e métricas do post publicado no Instagram",
+)
+async def post_instagram_route(
+    post_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user()),
+):
+    return await instagram_insights.get_post_insights(db, user, post_id)
 
 
 @router.post(

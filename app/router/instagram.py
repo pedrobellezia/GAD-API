@@ -1,6 +1,7 @@
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -10,9 +11,11 @@ from app.schemas import DetailsResponse
 from app.schemas.instagram import (
     InstagramAccountRead,
     InstagramAuthorizeUrl,
+    InstagramClientInsights,
     InstagramConnectPayload,
 )
 from app.services import instagram as instagram_service
+from app.services import instagram_insights
 
 router = APIRouter()
 
@@ -92,3 +95,19 @@ async def route_get_for_client(
     db: AsyncSession = Depends(get_db),
 ):
     return await instagram_service.get_for_client(db, user, client_id)
+
+
+@router.get(
+    path="/clients/{client_id}/insights",
+    response_model=InstagramClientInsights,
+    summary="Métricas da conta e dos posts publicados de um cliente",
+)
+async def route_client_insights(
+    client_id: UUID,
+    days: Literal[7, 30, 90] = Query(30),
+    user: User = Depends(
+        get_current_user(UserType.agency, UserType.writer, UserType.client)
+    ),
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_insights.get_client_insights(db, user, client_id, days)
