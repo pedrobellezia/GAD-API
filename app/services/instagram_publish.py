@@ -304,8 +304,22 @@ async def _advance(db: AsyncSession, post: Post, account: InstagramAccount) -> N
         post.publish_step = STEP_CONTAINER
         return
 
+    if post.publish_step == STEP_VERIFY:
+        # Depois de um erro no media_publish, o status do container não é
+        # confiável: em produção ele ficou ERROR com o post já no perfil.
+        # Por isso o perfil é conferido antes de qualquer status.
+        media_id = await _find_on_profile(post, token)
+        if media_id:
+            await _finish(db, post, account, token, media_id)
+            return
+
     status = await ig.get_container_status(token, post.ig_container_id or "")
     if status in ("ERROR", "EXPIRED"):
+        if post.publish_step == STEP_VERIFY:
+            # Não está no perfil e o container morreu: não publicou
+            raise PublishFailure(
+                post.publish_error or PublishError.uncertain, f"container {status}"
+            )
         raise PublishFailure(PublishError.media, f"container {status}")
     if status == "PUBLISHED":
         await _recover_published(db, post, account, token)
@@ -315,11 +329,6 @@ async def _advance(db: AsyncSession, post: Post, account: InstagramAccount) -> N
             raise PublishFailure(PublishError.uncertain, "status desconhecido")
         return
     if post.publish_step == STEP_VERIFY:
-        # O status do container pode demorar a virar PUBLISHED: confere o perfil
-        media_id = await _find_on_profile(post, token)
-        if media_id:
-            await _finish(db, post, account, token, media_id)
-            return
         if post.publish_attempts >= INSTAGRAM_PUBLISH_MAX_ATTEMPTS:
             raise PublishFailure(
                 post.publish_error or PublishError.uncertain, "não publicou"
@@ -452,9 +461,17 @@ async def _find_on_profile(post: Post, token: str) -> str | None:
     for item in await ig.list_recent_media(token):
         published = _parse_time(item.get("timestamp"))
         same_caption = (item.get("caption") or "").strip() == post.content.strip()
-        if same_caption and published and published >= started:
+        same_type = item.get("media_type") in (None, _expected_media_type(post))
+        if same_caption and same_type and published and published >= started:
             return str(item["id"])
     return None
+
+
+def _expected_media_type(post: Post) -> str:
+    """O media_type que a Meta devolve para a mídia publicada por este post."""
+    if post.format == PostFormat.reels:
+        return "VIDEO"
+    return "CAROUSEL_ALBUM" if len(post.medias) > 1 else "IMAGE"
 
 
 def _parse_time(value: str | None) -> datetime | None:

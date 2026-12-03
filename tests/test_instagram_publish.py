@@ -299,6 +299,52 @@ async def test_blocked_and_not_published_fails_after_attempts(meta):
     assert failure.value.error == PublishError.blocked
 
 
+async def test_publish_error_with_container_error_but_published_is_found(meta):
+    # Visto em produção: depois do 4/2207051, o container ficou ERROR com o post no ar
+    db, post = FakeDB(), make_post([image()])
+    meta.publish_error = BLOCKED
+    await advance(db, post)
+    meta.status["c1"] = "ERROR"
+    meta.recent = [
+        {
+            "id": "m8",
+            "caption": post.content,
+            "media_type": "IMAGE",
+            "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+0000"),
+        }
+    ]
+    await advance(db, post)
+    assert post.status == PostStatus.published
+    assert published_media(db).ig_media_id == "m8"
+
+
+async def test_publish_error_with_container_error_not_published_keeps_reason(meta):
+    db, post = FakeDB(), make_post([image()])
+    meta.publish_error = BLOCKED
+    await advance(db, post)
+    meta.status["c1"] = "ERROR"
+    with pytest.raises(pub.PublishFailure) as failure:
+        await advance(db, post)
+    assert failure.value.error == PublishError.blocked
+
+
+async def test_profile_match_ignores_other_media_type(meta):
+    db, post = FakeDB(), make_post([image()])
+    meta.publish_error = BLOCKED
+    await advance(db, post)
+    meta.recent = [
+        {
+            "id": "m6",
+            "caption": post.content,
+            "media_type": "CAROUSEL_ALBUM",
+            "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+0000"),
+        }
+    ]
+    meta.publish_error = None
+    await advance(db, post)  # não é o mesmo post: publica de novo
+    assert meta.published == ["c1"]
+
+
 async def test_invalid_token_on_publish_fails_at_once(meta):
     db, post = FakeDB(), make_post([image()])
     meta.publish_error = ig.InstagramApiError("token", code=190)

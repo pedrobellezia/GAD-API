@@ -241,7 +241,7 @@ async def list_recent_media(token: str, limit: int = 10) -> list[dict]:
         "GET",
         _graph("me/media"),
         params={
-            "fields": "id,caption,permalink,timestamp",
+            "fields": "id,caption,media_type,permalink,timestamp",
             "limit": limit,
             "access_token": token,
         },
