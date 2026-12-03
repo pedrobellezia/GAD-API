@@ -65,7 +65,12 @@ PUBLISH_ERROR_MESSAGES = {
         "O Instagram recusou uma das mídias. Confira o arquivo e tente de novo."
     ),
     PublishError.rate_limit: (
-        "O limite de publicações do Instagram foi atingido. Tente de novo mais tarde."
+        "O Instagram limitou as publicações desta conta por agora. "
+        "Tente de novo mais tarde."
+    ),
+    PublishError.blocked: (
+        "O Instagram bloqueou temporariamente esta ação na conta do cliente. "
+        "Tente de novo mais tarde."
     ),
     PublishError.uncertain: (
         "Não foi possível confirmar a publicação. "
@@ -77,7 +82,9 @@ PUBLISH_ERROR_MESSAGES = {
 # Passos gravados em posts.publish_step
 STEP_ITEMS = "items"  # itens do carrossel criados, esperando ficarem prontos
 STEP_CONTAINER = "container"  # container final criado, esperando ficar pronto
-STEP_VERIFY = "verify"  # media_publish sem resposta: conferir antes de repetir
+STEP_VERIFY = (
+    "verify"  # media_publish com erro ou sem resposta: conferir antes de repetir
+)
 
 _HASHTAG = re.compile(r"(?<!\w)#\w+")
 _MENTION = re.compile(r"(?<!\w)@[\w.]+")
@@ -128,6 +135,8 @@ def caption_issue(content: str) -> str | None:
 def classify_error(err: ig.InstagramApiError) -> PublishError:
     if err.is_invalid_token or err.is_permission:
         return PublishError.token
+    if err.is_action_blocked:
+        return PublishError.blocked
     if err.is_rate_limited:
         return PublishError.rate_limit
     if err.is_media_rejected:
@@ -305,6 +314,16 @@ async def _advance(db: AsyncSession, post: Post, account: InstagramAccount) -> N
         if post.publish_step == STEP_VERIFY and not status:
             raise PublishFailure(PublishError.uncertain, "status desconhecido")
         return
+    if post.publish_step == STEP_VERIFY:
+        # O status do container pode demorar a virar PUBLISHED: confere o perfil
+        media_id = await _find_on_profile(post, token)
+        if media_id:
+            await _finish(db, post, account, token, media_id)
+            return
+        if post.publish_attempts >= INSTAGRAM_PUBLISH_MAX_ATTEMPTS:
+            raise PublishFailure(
+                post.publish_error or PublishError.uncertain, "não publicou"
+            )
     await _publish(db, post, account, token)
 
 
@@ -387,14 +406,25 @@ async def _publish(
             token, account.ig_user_id, post.ig_container_id or ""
         )
     except ig.InstagramApiError as err:
-        if err.is_retryable:
-            # Sem resposta não dá para saber se publicou: confere no próximo ciclo
-            post.publish_step = STEP_VERIFY
-            post.publish_attempts += 1
-            if post.publish_attempts > INSTAGRAM_PUBLISH_MAX_ATTEMPTS:
-                raise PublishFailure(PublishError.uncertain, err.message) from err
-            return
-        raise
+        if err.is_invalid_token or err.is_permission:
+            raise
+        # A Meta às vezes publica mesmo respondendo erro (visto com 4/2207051,
+        # "a ação foi bloqueada"), e sem resposta não dá para saber. Em vez de
+        # falhar ou repetir, confere no próximo ciclo; o erro fica guardado para
+        # a mensagem, caso não tenha publicado.
+        logger.warning(
+            "media_publish do post %s respondeu erro: %s (code=%s, subcode=%s)",
+            post.id,
+            err.message,
+            err.code,
+            err.subcode,
+        )
+        post.publish_step = STEP_VERIFY
+        post.publish_attempts += 1
+        post.publish_error = (
+            PublishError.uncertain if err.is_retryable else classify_error(err)
+        )
+        return
     media_id = str(result.get("id") or "")
     if not media_id:
         post.publish_step = STEP_VERIFY
@@ -409,14 +439,22 @@ async def _recover_published(
     db: AsyncSession, post: Post, account: InstagramAccount, token: str
 ) -> None:
     """O container já foi publicado (resposta perdida): acha a mídia no perfil."""
+    media_id = await _find_on_profile(post, token)
+    if media_id:
+        await _finish(db, post, account, token, media_id)
+        return
+    raise PublishFailure(PublishError.uncertain, "publicado, mas não encontrado")
+
+
+async def _find_on_profile(post: Post, token: str) -> str | None:
+    """A mídia publicada por este post, pela legenda e pelo horário."""
     started = (post.publish_started_at or _now()) - timedelta(minutes=1)
     for item in await ig.list_recent_media(token):
         published = _parse_time(item.get("timestamp"))
         same_caption = (item.get("caption") or "").strip() == post.content.strip()
         if same_caption and published and published >= started:
-            await _finish(db, post, account, token, str(item["id"]))
-            return
-    raise PublishFailure(PublishError.uncertain, "publicado, mas não encontrado")
+            return str(item["id"])
+    return None
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -462,6 +500,9 @@ async def _finish(
     )
     post.status = PostStatus.published
     post.publish_warning = warning
+    # Erro guardado numa tentativa anterior que, no fim, publicou
+    post.publish_error = None
+    post.publish_failed_at = None
     freeze_publication(post)
     _clear_progress(post)
     actor = await _audit_actor(db, post)

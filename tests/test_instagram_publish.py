@@ -259,6 +259,53 @@ async def test_verify_republishes_when_container_was_not_published(meta):
     assert post.status == PostStatus.published
 
 
+BLOCKED = ig.InstagramApiError(
+    "Application request limit reached", code=4, status=403, subcode=2207051
+)
+
+
+async def test_publish_error_but_published_is_found_without_publishing_twice(meta):
+    # Visto em produção: media_publish respondeu 4/2207051, mas o post saiu
+    db, post = FakeDB(), make_post([image()])
+    meta.publish_error = BLOCKED
+    await advance(db, post)
+    assert post.status == PostStatus.publishing
+    assert post.publish_step == pub.STEP_VERIFY
+    assert post.publish_error == PublishError.blocked
+
+    # O container ainda diz FINISHED, mas a mídia já está no perfil
+    meta.recent = [
+        {
+            "id": "m7",
+            "caption": post.content,
+            "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S+0000"),
+        }
+    ]
+    await advance(db, post)
+    assert post.status == PostStatus.published
+    assert post.publish_error is None
+    assert meta.published == []
+    assert published_media(db).ig_media_id == "m7"
+
+
+async def test_blocked_and_not_published_fails_after_attempts(meta):
+    db, post = FakeDB(), make_post([image()])
+    meta.publish_error = BLOCKED
+    for _ in range(pub.INSTAGRAM_PUBLISH_MAX_ATTEMPTS):
+        await advance(db, post)
+        assert post.status == PostStatus.publishing
+    with pytest.raises(pub.PublishFailure) as failure:
+        await advance(db, post)
+    assert failure.value.error == PublishError.blocked
+
+
+async def test_invalid_token_on_publish_fails_at_once(meta):
+    db, post = FakeDB(), make_post([image()])
+    meta.publish_error = ig.InstagramApiError("token", code=190)
+    with pytest.raises(ig.InstagramApiError):
+        await advance(db, post)
+
+
 async def test_published_but_not_found_is_uncertain(meta):
     db, post = FakeDB(), make_post([image()])
     meta.publish_error = ig.InstagramApiError("timeout")
@@ -303,6 +350,7 @@ async def test_fail_returns_to_approved(meta):
         (ig.InstagramApiError("x", code=10), PublishError.token),
         (ig.InstagramApiError("x", code=4), PublishError.rate_limit),
         (ig.InstagramApiError("x", code=9, subcode=2207042), PublishError.rate_limit),
+        (ig.InstagramApiError("x", code=4, subcode=2207051), PublishError.blocked),
         (ig.InstagramApiError("x", code=100, subcode=2207026), PublishError.media),
         (ig.InstagramApiError("x", code=1), PublishError.unknown),
     ],
