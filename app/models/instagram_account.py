@@ -44,5 +44,9 @@ class InstagramAccount(Base):
     profile_synced_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    # A Meta pediu pausa (limite de chamadas): nada de métricas até essa hora
+    rate_limited_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     client: Mapped[Client] = relationship(back_populates="instagram_account")

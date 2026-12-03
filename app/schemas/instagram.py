@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import date, datetime
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -49,3 +50,34 @@ class InstagramConnectPayload(BaseModel):
 
 class InstagramAuthorizeUrl(BaseModel):
     url: str
+
+
+class InstagramMediaInsights(BaseModel):
+    permalink: str | None
+    product_type: str
+    published_at: datetime | None
+    # reach, views, likes, comments, saved, shares e, no Reels,
+    # ig_reels_avg_watch_time (ms). None até a primeira leitura.
+    metrics: dict[str, int] | None
+    metrics_synced_at: datetime | None
+    removed_at: datetime | None
+    account_connected: bool
+
+
+class InstagramPostInsights(InstagramMediaInsights):
+    post_id: UUID
+    title: str
+
+
+class InstagramAccountDayRead(BaseModel):
+    day: date
+    metrics: dict[str, int]
+
+
+class InstagramClientInsights(BaseModel):
+    username: str | None
+    followers_count: int | None
+    days: list[InstagramAccountDayRead]
+    # Soma do período; alcance e contas com engajamento ficam de fora (não somam)
+    totals: dict[str, int]
+    posts: list[InstagramPostInsights]

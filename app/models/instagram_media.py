@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core import Base
@@ -31,6 +32,16 @@ class InstagramMedia(Base):
     product_type: Mapped[str] = mapped_column(String(16), nullable=False)
     permalink: Mapped[str | None] = mapped_column(Text, nullable=True)
     ig_published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    # Últimos números lidos da Meta (alcance, visualizações, curtidas...)
+    metrics: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    metrics_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # A Meta disse que a mídia não existe mais (apagada no Instagram)
+    removed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
 

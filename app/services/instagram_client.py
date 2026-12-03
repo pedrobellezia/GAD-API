@@ -61,6 +61,11 @@ class InstagramApiError(Exception):
         return self.code in PERMISSION_CODES
 
     @property
+    def is_not_found(self) -> bool:
+        """Objeto inexistente (ex.: post apagado no Instagram)."""
+        return self.code == 100 and self.subcode == 33
+
+    @property
     def is_action_blocked(self) -> bool:
         return self.subcode == ACTION_BLOCKED_SUBCODE
 
@@ -247,3 +252,42 @@ async def list_recent_media(token: str, limit: int = 10) -> list[dict]:
         },
     )
     return list(data.get("data") or [])
+
+
+async def get_media_insights(token: str, media_id: str, metrics: list[str]) -> dict:
+    """Números de um post desde a publicação: {"reach": 120, ...}."""
+    data = await _request(
+        "GET",
+        _graph(f"{media_id}/insights"),
+        params={"metric": ",".join(metrics), "access_token": token},
+    )
+    values = {}
+    for item in data.get("data") or []:
+        points = item.get("values") or []
+        if points and isinstance(points[0].get("value"), int):
+            values[item["name"]] = points[0]["value"]
+    return values
+
+
+async def get_account_insights(
+    token: str, metrics: list[str], since: datetime, until: datetime
+) -> dict:
+    """Totais da conta entre `since` e `until`: {"reach": 300, ...}."""
+    data = await _request(
+        "GET",
+        _graph("me/insights"),
+        params={
+            "metric": ",".join(metrics),
+            "period": "day",
+            "metric_type": "total_value",
+            "since": int(since.timestamp()),
+            "until": int(until.timestamp()),
+            "access_token": token,
+        },
+    )
+    values = {}
+    for item in data.get("data") or []:
+        value = (item.get("total_value") or {}).get("value")
+        if isinstance(value, int):
+            values[item["name"]] = value
+    return values
