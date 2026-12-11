@@ -18,7 +18,7 @@ from app.core.config import (
 OAUTH_TOKEN_URL = "https://api.instagram.com/oauth/access_token"
 GRAPH_URL = "https://graph.instagram.com"
 PROFILE_FIELDS = (
-    "user_id,username,name,account_type,profile_picture_url,"
+    "id,user_id,username,name,account_type,profile_picture_url,"
     "followers_count,follows_count,media_count"
 )
 TIMEOUT = httpx.Timeout(10.0)

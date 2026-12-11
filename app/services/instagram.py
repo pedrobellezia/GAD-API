@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from uuid import UUID
 
 from sqlalchemy import select, text, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import (
@@ -25,7 +26,14 @@ from app.core.security import (
     verify_instagram_state,
 )
 from app.exceptions import CustomAppError, CustomErrorType
-from app.models import Client, InstagramAccount, InstagramMedia, User, UserType
+from app.models import (
+    Client,
+    InstagramAccount,
+    InstagramIdentity,
+    InstagramMedia,
+    User,
+    UserType,
+)
 from app.services import instagram_client as ig
 from app.services.audit_log import record_audit
 
@@ -110,6 +118,20 @@ def _apply_profile(account: InstagramAccount, profile: dict) -> None:
     account.profile_synced_at = _now()
 
 
+async def _remember_identity(db: AsyncSession, profile: dict) -> None:
+    scoped_id, ig_user_id = profile.get("id"), profile.get("user_id")
+    if not (scoped_id and ig_user_id):
+        return
+    await db.execute(
+        insert(InstagramIdentity)
+        .values(ig_scoped_id=str(scoped_id), ig_user_id=str(ig_user_id))
+        .on_conflict_do_update(
+            index_elements=[InstagramIdentity.ig_scoped_id],
+            set_={"ig_user_id": str(ig_user_id)},
+        )
+    )
+
+
 def _apply_token(account: InstagramAccount, token: ig.LongLivedToken) -> None:
     account.access_token_encrypted = encrypt_secret(token.access_token)
     account.token_expires_at = token.expires_at
@@ -183,6 +205,7 @@ async def connect(
     account.ig_user_id = ig_user_id
     _apply_token(account, token)
     _apply_profile(account, profile)
+    await _remember_identity(db, profile)
     await db.flush()
 
     await record_audit(
@@ -261,6 +284,7 @@ async def sync_profile(
         await _refresh_token_if_due(account)
         profile = await ig.fetch_profile(decrypt_secret(account.access_token_encrypted))
         _apply_profile(account, profile)
+        await _remember_identity(db, profile)
     except ig.InstagramApiError as err:
         if err.is_invalid_token:
             account.token_invalid_at = _now()

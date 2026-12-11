@@ -5,6 +5,8 @@ from .comment import Comment
 from .designer import Designer
 from .instagram_account import InstagramAccount
 from .instagram_account_day import InstagramAccountDay
+from .instagram_deletion_request import InstagramDeletionRequest
+from .instagram_identity import InstagramIdentity
 from .instagram_media import InstagramMedia
 from .invite_token import InviteToken
 from .login_attempt import LoginAttempt
@@ -33,6 +35,8 @@ __all__ = [
     "Designer",
     "InstagramAccount",
     "InstagramAccountDay",
+    "InstagramDeletionRequest",
+    "InstagramIdentity",
     "InstagramMedia",
     "LOCKED_STATUSES",
     "PublishError",
