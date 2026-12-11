@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends
 from fastapi.security import APIKeyHeader, HTTPBearer
 from magic import Magic
 from pwdlib import PasswordHash
@@ -17,6 +17,7 @@ from app.core import (
     JWT_SECRET_KEY,
     get_env,
 )
+from app.exceptions import CustomAppError, CustomErrorType
 from app.schemas import JwtPayload
 
 api_key_header = APIKeyHeader(name=API_KEY_HEADER_NAME, auto_error=False)
@@ -29,9 +30,9 @@ def get_api_key(api_key: str | None = Depends(api_key_header)) -> str:
     expected_key = get_env(API_KEY_ENV_NAME, required=True)
 
     if not (api_key and secrets.compare_digest(api_key, expected_key)):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Chave de API inválida ou ausente",
+        raise CustomAppError(
+            message="Chave de API inválida ou ausente",
+            error_type=CustomErrorType.unauthorized,
         )
 
     return api_key
@@ -53,10 +54,16 @@ def decode_token(token: str) -> JwtPayload:
         return JwtPayload.model_validate(payload)
 
     except jwt.ExpiredSignatureError as err:
-        raise HTTPException(401, "Token JWT expirado") from err
+        raise CustomAppError(
+            message="Sua sessão expirou. Entre de novo.",
+            error_type=CustomErrorType.unauthorized,
+        ) from err
 
     except (jwt.InvalidTokenError, ValidationError) as err:
-        raise HTTPException(401, "Token JWT inválido") from err
+        raise CustomAppError(
+            message="Sessão inválida. Entre de novo.",
+            error_type=CustomErrorType.unauthorized,
+        ) from err
 
 
 # --- Instagram: cifra do token de acesso e state do OAuth ---

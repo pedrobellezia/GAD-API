@@ -1,6 +1,6 @@
 import hashlib
 
-from fastapi import HTTPException, Request, status
+from fastapi import Request
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +11,7 @@ from app.core import (
     create_token,
     pswd_hasher,
 )
+from app.exceptions import CustomAppError, CustomErrorType
 from app.models import User
 from app.schemas import (
     AgencyCreate,
@@ -60,9 +61,9 @@ async def _clear_login_attempts(db: AsyncSession, key: str) -> None:
 async def login(db: AsyncSession, payload: LoginPayload, request: Request) -> str:
     key = _login_key(payload, request)
     if await _is_login_blocked(db, key):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Muitas tentativas de login. Tente novamente mais tarde.",
+        raise CustomAppError(
+            message="Muitas tentativas de login. Tente de novo em alguns minutos.",
+            error_type=CustomErrorType.too_many_requests,
         )
 
     query = select(User).from_statement(text("SELECT * FROM get_user_for_auth(:email)"))
@@ -72,16 +73,16 @@ async def login(db: AsyncSession, payload: LoginPayload, request: Request) -> st
 
     if not result:
         await _record_failed_login(db, key)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenciais inválidas",
+        raise CustomAppError(
+            message="E-mail ou senha incorretos",
+            error_type=CustomErrorType.unauthorized,
         )
 
     if not pswd_hasher.verify(payload.pswd, result.pswd):
         await _record_failed_login(db, key)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Credenciais inválidas",
+        raise CustomAppError(
+            message="E-mail ou senha incorretos",
+            error_type=CustomErrorType.unauthorized,
         )
 
     await _clear_login_attempts(db, key)
@@ -105,9 +106,9 @@ async def login(db: AsyncSession, payload: LoginPayload, request: Request) -> st
             )
             await db.commit()
         else:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Conta desativada. Envie restore=true para confirmar a reativação.",
+            raise CustomAppError(
+                message="Esta conta está desativada",
+                error_type=CustomErrorType.conflict,
             )
 
     token = create_token(user_id=result.id)
@@ -134,10 +135,14 @@ async def change_password(
     db: AsyncSession, user: User, payload: ChangePasswordPayload
 ) -> None:
     if not pswd_hasher.verify(payload.current_password, user.pswd):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Senha atual inválida")
+        raise CustomAppError(
+            message="A senha atual está incorreta",
+            error_type=CustomErrorType.bad_request,
+        )
     if payload.current_password == payload.new_password:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "A nova senha deve ser diferente"
+        raise CustomAppError(
+            message="A nova senha precisa ser diferente da atual",
+            error_type=CustomErrorType.bad_request,
         )
 
     user.pswd = pswd_hasher.hash(payload.new_password)

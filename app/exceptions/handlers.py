@@ -18,7 +18,7 @@ async def request_validation_handler(_: Request, exc: RequestValidationError):
         status_code=422,
         content={
             "error": "RequestValidationError",
-            "message": "Houve um erro de validação nos dados enviados",
+            "message": "Alguns dados enviados estão inválidos",
             "details": formatted_errors,
         },
     )
@@ -44,19 +44,19 @@ async def integrity_error_handler(_: Request, exc: IntegrityError):
 
     match code:
         case "23505":
-            message = "Registro duplicado"
+            message = "Esse registro já existe"
 
         case "23503":
-            message = "Violação de chave estrangeira"
+            message = "Um dos itens informados não existe"
 
         case "23502":
             message = "Campo obrigatório não informado"
 
         case "23514":
-            message = "Valor inválido para a regra da tabela"
+            message = "Um dos valores informados é inválido"
 
         case _:
-            message = "Erro de integridade no banco"
+            message = "Não foi possível salvar os dados"
 
     return JSONResponse(
         status_code=400, content={"error": "IntegrityError", "detail": message}

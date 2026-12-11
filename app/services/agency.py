@@ -1,7 +1,6 @@
 from datetime import UTC, datetime
 from math import ceil
 
-from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, selectinload
@@ -12,6 +11,7 @@ from app.core import (
     INVITE_LINK_WINDOW_MINUTES,
     pswd_hasher,
 )
+from app.exceptions import CustomAppError, CustomErrorType
 from app.models import (
     Agency,
     Client,
@@ -110,9 +110,9 @@ async def get_my_designers(db: AsyncSession, agency_id) -> list[Designer]:
 
 async def link_member_by_token(db: AsyncSession, member, token_str: str) -> None:
     if member.agency_id:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Usuário ja vinculado a uma agencia",
+        raise CustomAppError(
+            message="Você já faz parte de uma agência",
+            error_type=CustomErrorType.conflict,
         )
 
     # Limite de erros por usuário: impede testar códigos em sequência
@@ -120,12 +120,10 @@ async def link_member_by_token(db: AsyncSession, member, token_str: str) -> None
     blocked_until = await get_blocked_until(db, attempt_key)
     if blocked_until:
         minutes = max(1, ceil((blocked_until - datetime.now(UTC)).total_seconds() / 60))
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Muitas tentativas com token inválido. "
-                f"Tente novamente em {minutes} minuto{'s' if minutes > 1 else ''}."
-            ),
+        raise CustomAppError(
+            message="Muitas tentativas com convite inválido. "
+            f"Tente de novo em {minutes} minuto{'s' if minutes > 1 else ''}.",
+            error_type=CustomErrorType.too_many_requests,
         )
 
     token: InviteToken | None = await db.scalar(
@@ -143,9 +141,8 @@ async def link_member_by_token(db: AsyncSession, member, token_str: str) -> None
             window_minutes=INVITE_LINK_WINDOW_MINUTES,
             block_minutes=INVITE_LINK_BLOCK_MINUTES,
         )
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Token de convite inválido ou expirado",
+        raise CustomAppError(
+            message="Convite inválido ou vencido", error_type=CustomErrorType.not_found
         )
 
     await clear_attempts(db, attempt_key, commit=False)
@@ -176,26 +173,26 @@ async def unlink_member(
     is_self_unlink = requesting_agency_id is None
 
     if isinstance(member, Agency):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Não é possível desvincular uma agência",
+        raise CustomAppError(
+            message="Não é possível desvincular uma agência",
+            error_type=CustomErrorType.bad_request,
         )
 
     if not member.agency_id:
         if is_self_unlink:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Usuário não possui agencia",
+            raise CustomAppError(
+                message="Você não está vinculado a nenhuma agência",
+                error_type=CustomErrorType.not_found,
             )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Usuario nao esta vinculado a nenhuma agencia",
+        raise CustomAppError(
+            message="Este usuário não está vinculado a nenhuma agência",
+            error_type=CustomErrorType.bad_request,
         )
 
     if not is_self_unlink and member.agency_id != requesting_agency_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Usuario não esta vinculado a sua agencia",
+        raise CustomAppError(
+            message="Este usuário não é da sua agência",
+            error_type=CustomErrorType.forbidden,
         )
 
     agency_id = member.agency_id
@@ -339,9 +336,9 @@ async def get_member_agency(db: AsyncSession, member) -> Agency:
     agency_id = member.agency_id
 
     if not agency_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Usuário nao possui agencia",
+        raise CustomAppError(
+            message="Você não está vinculado a nenhuma agência",
+            error_type=CustomErrorType.not_found,
         )
 
     agency = await db.scalar(
@@ -349,9 +346,9 @@ async def get_member_agency(db: AsyncSession, member) -> Agency:
     )
 
     if not agency:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Não foi possível encontrar a agência do usuário",
+        raise CustomAppError(
+            message="Não foi possível encontrar a agência do usuário",
+            error_type=CustomErrorType.not_found,
         )
 
     return agency
@@ -437,8 +434,8 @@ async def set_client_premium(
     )
     client = await db.scalar(query.where(Client.id == client_id))
     if not client or client.agency_id != agency_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Cliente não encontrado"
+        raise CustomAppError(
+            message="Cliente não encontrado", error_type=CustomErrorType.not_found
         )
     if client.is_premium != is_premium:
         await _apply_premium(

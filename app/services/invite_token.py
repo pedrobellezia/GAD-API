@@ -101,7 +101,7 @@ async def delete_invite_token(
     )
     if not invite_token:
         raise CustomAppError(
-            message="Token de convite nao encontrado",
+            message="Convite não encontrado",
             error_type=CustomErrorType.not_found,
         )
 
