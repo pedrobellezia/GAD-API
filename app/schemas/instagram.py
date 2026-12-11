@@ -52,6 +52,18 @@ class InstagramAuthorizeUrl(BaseModel):
     url: str
 
 
+class InstagramDataDeletionResponse(BaseModel):
+    url: str
+    confirmation_code: str
+
+
+class InstagramDeletionStatus(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    confirmation_code: str
+    requested_at: datetime = Field(validation_alias="created_at")
+
+
 class InstagramMediaInsights(BaseModel):
     permalink: str | None
     product_type: str

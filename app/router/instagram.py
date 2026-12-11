@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Form, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -13,9 +13,11 @@ from app.schemas.instagram import (
     InstagramAuthorizeUrl,
     InstagramClientInsights,
     InstagramConnectPayload,
+    InstagramDataDeletionResponse,
+    InstagramDeletionStatus,
 )
 from app.services import instagram as instagram_service
-from app.services import instagram_insights
+from app.services import instagram_insights, instagram_meta
 
 router = APIRouter()
 
@@ -111,3 +113,40 @@ async def route_client_insights(
     db: AsyncSession = Depends(get_db),
 ):
     return await instagram_insights.get_client_insights(db, user, client_id, days)
+
+
+@router.post(
+    path="/deauthorize",
+    response_model=DetailsResponse,
+    summary="Aviso da Meta: a pessoa removeu o GAD pelo Instagram",
+)
+async def route_deauthorize(
+    signed_request: str = Form(...),
+    db: AsyncSession = Depends(get_db),
+):
+    await instagram_meta.deauthorize(db, signed_request)
+    return {"details": "Instagram desconectado"}
+
+
+@router.post(
+    path="/data-deletion",
+    response_model=InstagramDataDeletionResponse,
+    summary="Aviso da Meta: a pessoa pediu a exclusão dos dados",
+)
+async def route_data_deletion(
+    signed_request: str = Form(...),
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_meta.delete_data(db, signed_request)
+
+
+@router.get(
+    path="/data-deletion/{code}",
+    response_model=InstagramDeletionStatus,
+    summary="Status de um pedido de exclusão de dados (público)",
+)
+async def route_data_deletion_status(
+    code: str,
+    db: AsyncSession = Depends(get_db),
+):
+    return await instagram_meta.get_deletion_request(db, code)
